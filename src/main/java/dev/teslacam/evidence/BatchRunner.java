@@ -27,7 +27,7 @@ final class BatchRunner {
 
   BatchReport run(List<TeslaCamScanner.EventFolder> events) throws Exception {
     Files.createDirectories(options.output());
-    EvidenceProcessor processor = new EvidenceProcessor(ffmpeg, options.output());
+    EvidenceProcessor processor = new EvidenceProcessor(ffmpeg, options.output(), options.clipSeconds());
     Semaphore slots = new Semaphore(options.workers());
     AtomicInteger completed = new AtomicInteger();
     Instant started = Instant.now();

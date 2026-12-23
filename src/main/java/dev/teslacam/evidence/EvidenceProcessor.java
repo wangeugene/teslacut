@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Locale;
 
 final class EvidenceProcessor {
-  static final int SCREENSHOT_COUNT = 10;
+  static final String CLIP_FILENAME = "event-front.mp4";
 
   record EventResult(Path eventDirectory, Path outputDirectory, boolean success, String message) {}
 
@@ -21,10 +21,17 @@ final class EvidenceProcessor {
 
   private final Ffmpeg ffmpeg;
   private final Path outputRoot;
+  private final int clipSeconds;
 
-  EvidenceProcessor(Ffmpeg ffmpeg, Path outputRoot) {
+  EvidenceProcessor(Ffmpeg ffmpeg, Path outputRoot, int clipSeconds) {
     this.ffmpeg = ffmpeg;
     this.outputRoot = outputRoot;
+    this.clipSeconds = clipSeconds;
+  }
+
+  /** One screenshot per second of footage that was actually exported. */
+  static int screenshotCount(double exportedSeconds) {
+    return Math.max(1, (int) Math.round(exportedSeconds));
   }
 
   EventResult process(TeslaCamScanner.EventFolder event) {
@@ -32,16 +39,18 @@ final class EvidenceProcessor {
     try {
       EventMetadata metadata = EventMetadata.read(event.directory().resolve("event.json"));
       List<TimedFrontClip> clips = loadFrontClips(event.directory());
-      WindowPlanner.PlannedWindow window = new WindowPlanner().plan(metadata.timestamp(), clips);
+      WindowPlanner.PlannedWindow window = new WindowPlanner(clipSeconds).plan(metadata.timestamp(), clips);
 
       Files.createDirectories(outputDirectory);
-      Path clip = outputDirectory.resolve("event-front-10s.mp4");
+      clearPreviousExport(outputDirectory);
+      Path clip = outputDirectory.resolve(CLIP_FILENAME);
       ffmpeg.cutClip(window, clip);
 
       double clipDuration = ffmpeg.durationSeconds(clip);
+      int screenshotCount = screenshotCount(window.durationSeconds());
       List<Screenshot> screenshots = new ArrayList<>();
-      for (int i = 0; i < SCREENSHOT_COUNT; i++) {
-        double at = clipDuration * (i + 0.5) / SCREENSHOT_COUNT;
+      for (int i = 0; i < screenshotCount; i++) {
+        double at = clipDuration * (i + 0.5) / screenshotCount;
         double seek = Math.min(at, Math.max(0, clipDuration - 0.05));
         Path screenshot = outputDirectory.resolve(String.format(Locale.ROOT, "frame-%02d.jpg", i + 1));
         ffmpeg.writeScreenshot(clip, seek, screenshot);
@@ -50,12 +59,25 @@ final class EvidenceProcessor {
 
       writeManifest(outputDirectory, event, metadata, window, clip, screenshots, clipDuration);
       String note =
-          window.durationSeconds() + 0.05 < 10
+          window.durationSeconds() + 0.05 < clipSeconds
               ? String.format(Locale.ROOT, "ok, %.1fs available around the event", window.durationSeconds())
               : "ok";
       return new EventResult(event.directory(), outputDirectory, true, note);
     } catch (Exception e) {
       return new EventResult(event.directory(), outputDirectory, false, e.getMessage());
+    }
+  }
+
+  private static void clearPreviousExport(Path outputDirectory) throws IOException {
+    try (DirectoryStream<Path> stream = Files.newDirectoryStream(outputDirectory)) {
+      for (Path path : stream) {
+        String name = path.getFileName().toString();
+        boolean previousClip = name.startsWith("event-front") && name.endsWith(".mp4");
+        boolean previousFrame = name.startsWith("frame-") && name.endsWith(".jpg");
+        if (previousClip || previousFrame) {
+          Files.deleteIfExists(path);
+        }
+      }
     }
   }
 
@@ -75,7 +97,7 @@ final class EvidenceProcessor {
     return clips;
   }
 
-  private static void writeManifest(
+  private void writeManifest(
       Path outputDirectory,
       TeslaCamScanner.EventFolder event,
       EventMetadata metadata,
@@ -93,6 +115,7 @@ final class EvidenceProcessor {
     json.append("  \"city\": ").append(quote(metadata.city())).append(",\n");
     json.append("  \"windowStart\": ").append(quote(window.actualStart().toString())).append(",\n");
     json.append("  \"windowEnd\": ").append(quote(window.actualEnd().toString())).append(",\n");
+    json.append("  \"clipSeconds\": ").append(clipSeconds).append(",\n");
     json.append("  \"clipDurationSeconds\": ").append(String.format(Locale.ROOT, "%.3f", clipDuration)).append(",\n");
     json.append("  \"clip\": ").append(quote(clip.getFileName().toString())).append(",\n");
     json.append("  \"clipSha256\": ").append(quote(sha256(clip))).append(",\n");

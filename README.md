@@ -5,8 +5,8 @@ JDK 21 command-line tool that batch-processes a Tesla Model 3 `TeslaCam` folder 
 For every `SavedClips` and `SentryClips` event, it:
 
 1. Reads the **Jump To Event** timestamp from `event.json`
-2. Cuts a **10-second** clip from the front camera (`*-front.mp4`), centered on that timestamp
-3. Writes **10 JPEG screenshots** from that clip
+2. Cuts a clip from the front camera (`*-front.mp4`), centered on that timestamp. The default length is **15 seconds** (`--seconds`)
+3. Writes **one JPEG screenshot per second** of the clip that was actually exported
 4. Burns the **wall-clock recording time** into the clip and the JPEGs
 5. Writes a `manifest.json` with source offsets, recording times, and SHA-256 hashes
 
@@ -14,7 +14,7 @@ For every `SavedClips` and `SentryClips` event, it:
 
 ## Is this a good multi-threading use case?
 
-Yes, as a **bounded** batch. Each event is independent: find the front clip, cut 10 seconds, write 10 JPEGs. That work is dominated by disk reads and `ffmpeg` decode/encode, so several events can run at once.
+Yes, as a **bounded** batch. Each event is independent: find the front clip, cut the requested seconds, and write one JPEG per second. That work is dominated by disk reads and `ffmpeg` decode/encode, so several events can run at once.
 
 Do not start one thread, or one `ffmpeg` process, per file. A day of driving can leave about 2,000 MP4 files, and most of those are one-minute camera segments rather than separate events. The useful parallel unit is the event folder. Unbounded `ffmpeg` jobs will fight over the SSD or USB disk, and each `ffmpeg` process already uses multiple codec threads.
 
@@ -46,11 +46,20 @@ The runnable jar is `target/teslacam-evidence-1.0.0.jar`.
 
 ## Run
 
+From the project folder, one command opens a menu. Choose export or browse, then press Enter to accept each default:
+
+```bash
+./teslacut
+```
+
+The same jar still accepts the full commands below.
+
 Point the tool at the `TeslaCam` folder copied from the car:
 
 ```bash
 java -jar target/teslacam-evidence-1.0.0.jar /path/to/TeslaCam \
   --output ./teslacam-evidence \
+  --seconds 15 \
   --workers 6
 ```
 
@@ -76,18 +85,18 @@ That opens `http://127.0.0.1:4173/`. The page is plain HTML, CSS, and JavaScript
 teslacam-evidence/
   SavedClips/
     2026-03-25_14-20-38/
-      event-front-10s.mp4
+      event-front.mp4
       frame-01.jpg
       ...
-      frame-10.jpg
+      frame-15.jpg
       manifest.json
   SentryClips/
     ...
 ```
 
-The 10-second window is 5 seconds before the event through 5 seconds after it. If the event sits near the start or end of the saved footage, the clip is shortened to the frames that exist. If the window crosses a one-minute file boundary, the tool joins the neighboring `*-front.mp4` segments and skips any overlapping lead-in.
+The window is centered on the event. `--seconds 15` is 7.5 seconds before it and 7.5 seconds after it. If the event sits near the start or end of the saved footage, the clip is shortened to the frames that exist, and the screenshot count follows that shorter length. If the window crosses a one-minute file boundary, the tool joins the neighboring `*-front.mp4` segments and skips any overlapping lead-in.
 
-Each exported frame shows the recording time in the lower-left corner, formatted as `yyyy-MM-dd HH:mm:ss`. That time is the start encoded in the original `*-front.mp4` filename plus the elapsed playback inside that source segment. When the 10-second window crosses a file boundary, the overlay follows whichever source clip the current frame came from. Screenshots are taken from the timestamped clip at the midpoint of each tenth, so the JPEGs carry the same overlay.
+Each exported frame shows the recording time in the top-left corner, formatted as `yyyy-MM-dd HH:mm:ss`, with no background box. That time is the start encoded in the original `*-front.mp4` filename plus the elapsed playback inside that source segment. When the window crosses a file boundary, the overlay follows whichever source clip the current frame came from. Screenshots are taken from the timestamped clip at the midpoint of each second, so the JPEGs carry the same overlay.
 
 `manifest.json` records the overlay format, each source piece's filename start and recording start, and each screenshot's recording time, source file, and source offset.
 

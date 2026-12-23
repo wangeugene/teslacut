@@ -8,7 +8,7 @@
   <artifactId>teslacam-evidence</artifactId>
   <version>1.0.0</version>
   <name>TeslaCam Evidence</name>
-  <description>Batch-cut 10-second front-camera evidence clips around each Tesla Jump To Event timestamp.</description>
+  <description>Batch-cut front-camera evidence clips around each Tesla Jump To Event timestamp.</description>
 
   <properties>
     <maven.compiler.release>21</maven.compiler.release>

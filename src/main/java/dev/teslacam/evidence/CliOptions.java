@@ -8,6 +8,7 @@ record CliOptions(
     Path input,
     Path output,
     int workers,
+    int clipSeconds,
     int ffmpegThreads,
     String ffmpeg,
     String ffprobe,
@@ -18,6 +19,7 @@ record CliOptions(
     Path input = null;
     Path output = Path.of("teslacam-evidence");
     int workers = defaultWorkers();
+    int clipSeconds = WindowPlanner.DEFAULT_CLIP_SECONDS;
     Integer ffmpegThreads = null;
     String ffmpeg = "ffmpeg";
     String ffprobe = "ffprobe";
@@ -32,6 +34,7 @@ record CliOptions(
         case "--dry-run" -> dryRun = true;
         case "-o", "--output" -> output = Path.of(requireValue(args, ++i, arg));
         case "-w", "--workers" -> workers = parsePositive(requireValue(args, ++i, arg), arg);
+        case "--seconds" -> clipSeconds = parsePositive(requireValue(args, ++i, arg), arg);
         case "--ffmpeg-threads" -> ffmpegThreads = parsePositive(requireValue(args, ++i, arg), arg);
         case "--ffmpeg" -> ffmpeg = requireValue(args, ++i, arg);
         case "--ffprobe" -> ffprobe = requireValue(args, ++i, arg);
@@ -45,14 +48,14 @@ record CliOptions(
     }
 
     if (help) {
-      return new CliOptions(Path.of("."), output, workers, 1, ffmpeg, ffprobe, dryRun, true);
+      return new CliOptions(Path.of("."), output, workers, clipSeconds, 1, ffmpeg, ffprobe, dryRun, true);
     }
     if (positional.size() != 1) {
       throw new UsageException("Pass the TeslaCam folder, a SavedClips/SentryClips folder, or one event folder.");
     }
     input = Path.of(positional.getFirst());
     int threads = ffmpegThreads != null ? ffmpegThreads : (workers > 1 ? 2 : 0);
-    return new CliOptions(input, output, workers, threads, ffmpeg, ffprobe, dryRun, false);
+    return new CliOptions(input, output, workers, clipSeconds, threads, ffmpeg, ffprobe, dryRun, false);
   }
 
   static int defaultWorkers() {
@@ -62,16 +65,20 @@ record CliOptions(
   static String usage() {
     return """
         Usage:
+          teslacam-evidence
           teslacam-evidence <TeslaCam-folder> [options]
           teslacam-evidence browse <evidence-folder> [--port N]
 
-        Cut a 10-second front-camera clip around each Jump To Event timestamp,
-        burn the recording time into the clip and JPEGs, and write 10 screenshots.
+        With no arguments, the app asks whether to export clips or browse them.
+
+        Cut a front-camera clip around each Jump To Event timestamp,
+        burn the recording time into the clip and JPEGs, and write one screenshot per second.
         browse opens a column view of an evidence folder: parent folder, then event folder.
 
         Options:
           -o, --output DIR         Output folder (default: teslacam-evidence)
           -w, --workers N          Concurrent events (default: CPU count)
+          --seconds N              Clip length in seconds, centered on the event (default: 15)
           --ffmpeg-threads N       Threads per ffmpeg process (default: 2 when workers > 1)
           --ffmpeg PATH            ffmpeg executable (default: ffmpeg)
           --ffprobe PATH           ffprobe executable (default: ffprobe)

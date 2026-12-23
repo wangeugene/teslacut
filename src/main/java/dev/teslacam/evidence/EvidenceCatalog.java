@@ -80,8 +80,8 @@ final class EvidenceCatalog {
 
   private static Event event(Path root, Path eventDir) {
     String clip = null;
-    Path clipPath = eventDir.resolve("event-front-10s.mp4");
-    if (Files.isRegularFile(clipPath)) {
+    Path clipPath = findClip(eventDir);
+    if (clipPath != null) {
       clip = relative(root, clipPath);
     }
     List<String> frames = new ArrayList<>();
@@ -100,13 +100,36 @@ final class EvidenceCatalog {
     if (Files.isRegularFile(directory.resolve("manifest.json"))) {
       return true;
     }
-    if (Files.isRegularFile(directory.resolve("event-front-10s.mp4"))) {
+    if (findClip(directory) != null) {
       return true;
     }
     try (Stream<Path> listing = Files.list(directory)) {
       return listing.anyMatch(path -> Files.isRegularFile(path) && isFrame(path.getFileName().toString()));
     } catch (IOException e) {
       return false;
+    }
+  }
+
+  private static Path findClip(Path eventDir) {
+    Path current = eventDir.resolve(EvidenceProcessor.CLIP_FILENAME);
+    if (Files.isRegularFile(current)) {
+      return current;
+    }
+    Path legacy = eventDir.resolve("event-front-10s.mp4");
+    if (Files.isRegularFile(legacy)) {
+      return legacy;
+    }
+    try (Stream<Path> listing = Files.list(eventDir)) {
+      return listing
+          .filter(path -> Files.isRegularFile(path))
+          .filter(path -> {
+            String name = path.getFileName().toString();
+            return name.startsWith("event-front") && name.endsWith(".mp4");
+          })
+          .findFirst()
+          .orElse(null);
+    } catch (IOException e) {
+      return null;
     }
   }
 

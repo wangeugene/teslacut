@@ -15,6 +15,19 @@ public final class TeslaCamEvidenceApp {
 
   static int run(String[] args) {
     try {
+      if (args.length == 0) {
+        if (System.console() == null) {
+          System.err.print(CliOptions.usage());
+          return 2;
+        }
+        String[] chosen =
+            InteractiveMenu.prompt(
+                new java.io.BufferedReader(new java.io.InputStreamReader(System.in)), System.out);
+        if (chosen == null) {
+          return 0;
+        }
+        return run(chosen);
+      }
       if (args.length > 0 && "browse".equals(args[0])) {
         String[] browseArgs = java.util.Arrays.copyOfRange(args, 1, args.length);
         return EvidenceBrowser.run(browseArgs);
@@ -67,6 +80,7 @@ public final class TeslaCamEvidenceApp {
 
   private static void printScan(TeslaCamScanner.ScanResult scan, CliOptions options) {
     System.out.printf(Locale.ROOT, "Input: %s%n", options.input().toAbsolutePath());
+    System.out.printf(Locale.ROOT, "Clip length: %d seconds, with one screenshot per exported second%n", options.clipSeconds());
     System.out.printf(Locale.ROOT, "MP4 files found: %d%n", scan.mp4Count());
     System.out.printf(Locale.ROOT, "Event folders with Jump To Event metadata: %d%n", scan.events().size());
     if (scan.recentClipMp4Count() > 0) {

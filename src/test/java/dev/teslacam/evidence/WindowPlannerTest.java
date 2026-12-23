@@ -10,7 +10,22 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class WindowPlannerTest {
-  private final WindowPlanner planner = new WindowPlanner();
+  private final WindowPlanner planner = new WindowPlanner(10);
+
+  @Test
+  void defaultClipIsFifteenSecondsCenteredOnTheEvent() {
+    TimedFrontClip clip = clip("2026-03-25_14-19-26-front.mp4", "2026-03-25T14:19:26", 60);
+    WindowPlanner.PlannedWindow window =
+        new WindowPlanner().plan(LocalDateTime.parse("2026-03-25T14:19:52"), List.of(clip));
+
+    assertEquals(15, new WindowPlanner().clipSeconds());
+    assertEquals(15.0, window.durationSeconds(), 0.001);
+    assertEquals(15, EvidenceProcessor.screenshotCount(window.durationSeconds()));
+    assertEquals(5, EvidenceProcessor.screenshotCount(4.6));
+    assertEquals(1, EvidenceProcessor.screenshotCount(0.2));
+    assertEquals(LocalDateTime.parse("2026-03-25T14:19:44.500"), window.actualStart());
+    assertEquals(LocalDateTime.parse("2026-03-25T14:19:59.500"), window.actualEnd());
+  }
 
   @Test
   void centersTenSecondsOnTheEventInsideOneClip() {

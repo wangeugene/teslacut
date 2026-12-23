@@ -13,7 +13,7 @@ class EvidenceProcessorTest {
   @TempDir Path temp;
 
   @Test
-  void cutsATenSecondClipAndTenJpegsAroundTheEvent() throws Exception {
+  void cutsAFifteenSecondClipAndOneJpegPerSecond() throws Exception {
     Path teslaCam = temp.resolve("TeslaCam");
     Path event = teslaCam.resolve("SavedClips").resolve("2026-03-25_14-20-38");
     Files.createDirectories(event);
@@ -39,13 +39,13 @@ class EvidenceProcessorTest {
     assertEquals(0, exit);
 
     Path eventOut = output.resolve("SavedClips").resolve("2026-03-25_14-20-38");
-    Path clip = eventOut.resolve("event-front-10s.mp4");
+    Path clip = eventOut.resolve("event-front.mp4");
     assertTrue(Files.isRegularFile(clip));
     Ffmpeg ffmpeg = new Ffmpeg("ffmpeg", "ffprobe", 1);
     double duration = ffmpeg.durationSeconds(clip);
-    assertTrue(duration >= 9.5 && duration <= 10.6, "clip duration was " + duration);
+    assertTrue(duration >= 14.5 && duration <= 15.6, "clip duration was " + duration);
 
-    for (int i = 1; i <= 10; i++) {
+    for (int i = 1; i <= 15; i++) {
       Path frame = eventOut.resolve(String.format("frame-%02d.jpg", i));
       assertTrue(Files.size(frame) > 100, frame + " was empty");
       byte[] header = Files.readAllBytes(frame);
@@ -55,9 +55,10 @@ class EvidenceProcessorTest {
     String manifest = Files.readString(eventOut.resolve("manifest.json"));
     assertTrue(manifest.contains("2026-03-25T14:19:52"));
     assertTrue(manifest.contains("\"timestampOverlay\""));
-    assertTrue(manifest.contains("\"overlayText\": \"2026-03-25 14:19:47\""));
+    assertTrue(manifest.contains("\"clipSeconds\": 15"));
+    assertTrue(manifest.contains("\"overlayText\": \"2026-03-25 14:19:45\""));
     assertTrue(manifest.contains("\"sourceFile\": \"2026-03-25_14-19-26-front.mp4\""));
-    assertTrue(jpegHasContrastingOverlay(eventOut.resolve("frame-01.jpg")));
+    assertTrue(jpegHasTimestampInTheTopLeft(eventOut.resolve("frame-01.jpg")));
   }
 
   @Test
@@ -80,38 +81,38 @@ class EvidenceProcessorTest {
 
     Path eventOut = output.resolve("SentryClips").resolve("2026-03-25_14-21-00");
     Ffmpeg ffmpeg = new Ffmpeg("ffmpeg", "ffprobe", 1);
-    double duration = ffmpeg.durationSeconds(eventOut.resolve("event-front-10s.mp4"));
-    assertTrue(duration >= 9.5 && duration <= 10.6, "boundary clip duration was " + duration);
+    double duration = ffmpeg.durationSeconds(eventOut.resolve("event-front.mp4"));
+    assertTrue(duration >= 14.5 && duration <= 15.6, "boundary clip duration was " + duration);
     String manifest = Files.readString(eventOut.resolve("manifest.json"));
     assertTrue(manifest.contains("2026-03-25_14-19-26-front.mp4"));
     assertTrue(manifest.contains("2026-03-25_14-20-26-front.mp4"));
-    assertTrue(manifest.contains("\"overlayText\": \"2026-03-25 14:20:19\""));
-    assertTrue(manifest.contains("\"overlayText\": \"2026-03-25 14:20:26\""));
+    assertTrue(manifest.contains("\"overlayText\": \"2026-03-25 14:20:17\""));
+    assertTrue(manifest.contains("\"overlayText\": \"2026-03-25 14:20:31\""));
     assertTrue(manifest.contains("\"sourceFile\": \"2026-03-25_14-20-26-front.mp4\""));
-    assertTrue(jpegHasContrastingOverlay(eventOut.resolve("frame-01.jpg")));
-    assertTrue(jpegHasContrastingOverlay(eventOut.resolve("frame-10.jpg")));
+    assertTrue(jpegHasTimestampInTheTopLeft(eventOut.resolve("frame-01.jpg")));
+    assertTrue(jpegHasTimestampInTheTopLeft(eventOut.resolve("frame-15.jpg")));
   }
 
-  private static boolean jpegHasContrastingOverlay(Path jpeg) throws Exception {
+  private static boolean jpegHasTimestampInTheTopLeft(Path jpeg) throws Exception {
     var image = javax.imageio.ImageIO.read(jpeg.toFile());
-    int dark = 0;
-    int light = 0;
-    int y0 = Math.max(0, image.getHeight() - 48);
-    for (int y = y0; y < image.getHeight(); y++) {
-      for (int x = 0; x < Math.min(image.getWidth(), 280); x++) {
+    int topLight = countLuma(image, 0, Math.min(48, image.getHeight()), true);
+    int bottomDark = countLuma(image, Math.max(0, image.getHeight() - 48), image.getHeight(), false);
+    return topLight > 20 && bottomDark < 50;
+  }
+
+  private static int countLuma(java.awt.image.BufferedImage image, int y0, int y1, boolean light) {
+    int count = 0;
+    int x1 = Math.min(image.getWidth(), 280);
+    for (int y = y0; y < y1; y++) {
+      for (int x = 0; x < x1; x++) {
         int rgb = image.getRGB(x, y);
-        int r = (rgb >> 16) & 0xff;
-        int g = (rgb >> 8) & 0xff;
-        int b = rgb & 0xff;
-        int luma = (r + g + b) / 3;
-        if (luma < 40) {
-          dark++;
-        } else if (luma > 200) {
-          light++;
+        int luma = (((rgb >> 16) & 0xff) + ((rgb >> 8) & 0xff) + (rgb & 0xff)) / 3;
+        if (light ? luma > 200 : luma < 40) {
+          count++;
         }
       }
     }
-    return dark > 50 && light > 20;
+    return count;
   }
 
   private static void writeClip(Path output, int seconds, String color) throws Exception {

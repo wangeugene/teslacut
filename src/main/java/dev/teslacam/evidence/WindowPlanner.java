@@ -7,8 +7,27 @@ import java.util.Comparator;
 import java.util.List;
 
 final class WindowPlanner {
-  static final Duration HALF_WINDOW = Duration.ofSeconds(5);
+  static final int DEFAULT_CLIP_SECONDS = 15;
   static final double MIN_USABLE_SECONDS = 1.0;
+
+  private final int clipSeconds;
+  private final Duration halfWindow;
+
+  WindowPlanner() {
+    this(DEFAULT_CLIP_SECONDS);
+  }
+
+  WindowPlanner(int clipSeconds) {
+    if (clipSeconds < 1) {
+      throw new IllegalArgumentException("Clip length must be at least 1 second.");
+    }
+    this.clipSeconds = clipSeconds;
+    this.halfWindow = Duration.ofMillis(clipSeconds * 500L);
+  }
+
+  int clipSeconds() {
+    return clipSeconds;
+  }
 
   record ClipPiece(TimedFrontClip clip, double offsetSeconds, double durationSeconds) {}
 
@@ -60,8 +79,8 @@ final class WindowPlanner {
       }
     }
 
-    LocalDateTime requestedStart = eventTime.minus(HALF_WINDOW);
-    LocalDateTime requestedEnd = eventTime.plus(HALF_WINDOW);
+    LocalDateTime requestedStart = eventTime.minus(halfWindow);
+    LocalDateTime requestedEnd = eventTime.plus(halfWindow);
     LocalDateTime actualStart = requestedStart.isBefore(coverageStart) ? coverageStart : requestedStart;
     LocalDateTime actualEnd = requestedEnd.isAfter(coverageEnd) ? coverageEnd : requestedEnd;
     if (!actualEnd.isAfter(actualStart)) {
@@ -129,7 +148,7 @@ final class WindowPlanner {
       }
     }
     if (pieces.isEmpty()) {
-      throw new IllegalArgumentException("Could not map the 10-second evidence window onto the front-camera clips.");
+      throw new IllegalArgumentException("Could not map the evidence window onto the front-camera clips.");
     }
     return pieces;
   }

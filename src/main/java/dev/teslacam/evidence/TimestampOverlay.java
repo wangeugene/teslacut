@@ -142,16 +142,19 @@ final class TimestampOverlay {
       int fontSize = Math.max(18, height / 18);
       graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, fontSize));
       FontMetrics metrics = graphics.getFontMetrics();
-      int padding = 8;
-      int boxWidth = metrics.stringWidth(text) + padding * 2;
-      int boxHeight = metrics.getHeight() + padding * 2;
       int x = 16;
-      int y = Math.max(0, height - boxHeight - 16);
-
-      graphics.setColor(new Color(0, 0, 0, 166));
-      graphics.fillRect(x, y, boxWidth, boxHeight);
+      int baseline = 16 + metrics.getAscent();
+      // A one-pixel stroke keeps the white digits readable without a filled background.
+      graphics.setColor(Color.BLACK);
+      for (int dx = -1; dx <= 1; dx++) {
+        for (int dy = -1; dy <= 1; dy++) {
+          if (dx != 0 || dy != 0) {
+            graphics.drawString(text, x + dx, baseline + dy);
+          }
+        }
+      }
       graphics.setColor(Color.WHITE);
-      graphics.drawString(text, x + padding, y + padding + metrics.getAscent());
+      graphics.drawString(text, x, baseline);
       return image;
     } finally {
       graphics.dispose();

@@ -9,7 +9,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class RecordingClockTest {
-  private final WindowPlanner planner = new WindowPlanner();
+  private final WindowPlanner planner = new WindowPlanner(10);
 
   @Test
   void addsElapsedPlaybackToTheFilenameStart() {
