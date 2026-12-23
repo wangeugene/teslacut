@@ -68,19 +68,18 @@ class RecordingClockTest {
   }
 
   @Test
-  void overlayFilterSwitchesSourceAtTheConcatBoundary() {
+  void overlaySpansSwitchSourceAtTheConcatBoundary() {
     TimedFrontClip first = clip("2026-03-25_14-19-26-front.mp4", "2026-03-25T14:19:26", 60);
     TimedFrontClip second = clip("2026-03-25_14-20-26-front.mp4", "2026-03-25T14:20:26", 60);
     WindowPlanner.PlannedWindow window = planner.plan(LocalDateTime.parse("2026-03-25T14:20:24"), List.of(first, second));
 
-    String filter = TimestampOverlay.videoFilter(window);
-    assertTrue(filter.contains("drawtext="));
-    assertTrue(filter.contains("enable='lt(t,7.000)'"));
-    assertTrue(filter.contains("enable='gte(t,7.000)'"));
-    assertTrue(filter.contains(RecordingClock.formatSeconds(RecordingClock.gmtimeOffsetSeconds(window.pieces().get(0), 0))));
-    assertTrue(
-        filter.contains(
-            RecordingClock.formatSeconds(RecordingClock.gmtimeOffsetSeconds(window.pieces().get(1), 7.0))));
+    List<TimestampOverlay.Span> spans = TimestampOverlay.spans(window);
+    TimestampOverlay.Span beforeBoundary =
+        spans.stream().filter(span -> Math.abs(span.endSeconds() - 7.0) < 0.001).findFirst().orElseThrow();
+    TimestampOverlay.Span afterBoundary =
+        spans.stream().filter(span -> Math.abs(span.startSeconds() - 7.0) < 0.001).findFirst().orElseThrow();
+    assertEquals("2026-03-25 14:20:25", beforeBoundary.text());
+    assertEquals("2026-03-25 14:20:26", afterBoundary.text());
   }
 
   private static TimedFrontClip clip(String name, String start, double duration) {

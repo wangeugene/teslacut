@@ -1,115 +1,160 @@
 package dev.teslacam.evidence;
 
+import java.awt.AlphaComposite;
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import javax.imageio.ImageIO;
 
-/** Builds the ffmpeg drawtext chain that burns recording time into exported frames. */
+/**
+ * Burns the recording clock into exported frames.
+ *
+ * <p>Homebrew's ffmpeg 9 formula is built without libfreetype, so the {@code drawtext} filter is
+ * missing. The clock is painted here and composited with the {@code overlay} filter instead.
+ */
 final class TimestampOverlay {
-  private static final List<String> FONT_CANDIDATES =
-      List.of(
-          "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
-          "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf",
-          "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-          "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-          "/System/Library/Fonts/Supplemental/Courier New Bold.ttf",
-          "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-          "/Library/Fonts/Arial Bold.ttf",
-          "/System/Library/Fonts/Menlo.ttc",
-          "C:\\Windows\\Fonts\\consolab.ttf",
-          "C:\\Windows\\Fonts\\arialbd.ttf",
-          "C:\\Windows\\Fonts\\courbd.ttf");
+  record Span(double startSeconds, double endSeconds, String text) {}
+
+  static final class Prepared implements AutoCloseable {
+    private final Path directory;
+    private final Path concatFile;
+
+    private Prepared(Path directory, Path concatFile) {
+      this.directory = directory;
+      this.concatFile = concatFile;
+    }
+
+    Path concatFile() {
+      return concatFile;
+    }
+
+    @Override
+    public void close() {
+      if (!Files.exists(directory)) {
+        return;
+      }
+      try (var walk = Files.walk(directory)) {
+        walk.sorted(Comparator.reverseOrder())
+            .forEach(
+                path -> {
+                  try {
+                    Files.deleteIfExists(path);
+                  } catch (IOException ignored) {
+                    // A leftover overlay frame should not hide the ffmpeg result.
+                  }
+                });
+      } catch (IOException ignored) {
+        // Same as above: cleanup is best-effort.
+      }
+    }
+  }
 
   private TimestampOverlay() {}
 
-  static String videoFilter(WindowPlanner.PlannedWindow window) {
+  static List<Span> spans(WindowPlanner.PlannedWindow window) {
     List<WindowPlanner.ClipPiece> pieces = window.pieces();
     if (pieces.isEmpty()) {
       throw new IllegalArgumentException("Cannot overlay timestamps on an empty window.");
     }
-    String font = fontOption();
-    StringBuilder filter = new StringBuilder();
+    List<Span> spans = new ArrayList<>();
     double cursor = 0;
-    for (int i = 0; i < pieces.size(); i++) {
-      WindowPlanner.ClipPiece piece = pieces.get(i);
-      double start = cursor;
-      double end = cursor + piece.durationSeconds();
-      if (i > 0) {
-        filter.append(',');
+    for (WindowPlanner.ClipPiece piece : pieces) {
+      double pieceStart = cursor;
+      double pieceEnd = cursor + piece.durationSeconds();
+      LocalDateTime wallStart = RecordingClock.pieceWallStart(piece);
+      double time = pieceStart;
+      int guard = 0;
+      while (time < pieceEnd - 1e-6) {
+        if (++guard > 100_000) {
+          throw new IllegalStateException("Overlay span did not advance.");
+        }
+        LocalDateTime wall = RecordingClock.plusSeconds(wallStart, time - pieceStart);
+        double wallEpoch = RecordingClock.naiveUtcEpochSeconds(wall);
+        double untilNextSecond = Math.floor(wallEpoch) + 1.0 - wallEpoch;
+        // An exact second boundary belongs to the second that is just starting.
+        if (untilNextSecond < 1e-6) {
+          untilNextSecond = 1.0;
+        }
+        double end = Math.min(pieceEnd, time + untilNextSecond);
+        if (end <= time + 1e-9) {
+          end = pieceEnd;
+        }
+        spans.add(new Span(time, end, RecordingClock.OVERLAY_FORMAT.format(wall)));
+        time = end;
       }
-      filter.append(drawtext(font, piece, start, end, i == 0, i == pieces.size() - 1));
-      cursor = end;
+      cursor = pieceEnd;
     }
-    return filter.toString();
+    return spans;
   }
 
-  static String findFontFile() {
-    for (String candidate : FONT_CANDIDATES) {
-      if (Files.isRegularFile(Path.of(candidate))) {
-        return candidate;
-      }
+  static Prepared prepare(WindowPlanner.PlannedWindow window, int width, int height) throws IOException {
+    if (width <= 0 || height <= 0) {
+      throw new IOException("Cannot overlay timestamps on a " + width + "x" + height + " frame.");
     }
-    return null;
+    List<Span> spans = spans(window);
+    Path directory = Files.createTempDirectory("teslacut-overlay-");
+    Path concatFile = directory.resolve("overlay.ffconcat");
+    StringBuilder script = new StringBuilder("ffconcat version 1.0\n");
+    Path lastFrame = null;
+    for (int i = 0; i < spans.size(); i++) {
+      Span span = spans.get(i);
+      Path frame = directory.resolve(String.format(Locale.ROOT, "frame-%04d.png", i));
+      ImageIO.write(render(span.text(), width, height), "PNG", frame.toFile());
+      script.append(fileLine(frame));
+      script.append(String.format(Locale.ROOT, "duration %.6f%n", span.endSeconds() - span.startSeconds()));
+      lastFrame = frame;
+    }
+    // concat demuxer applies duration to the following file boundary, so the last frame is repeated.
+    if (lastFrame != null) {
+      script.append(fileLine(lastFrame));
+    }
+    Files.writeString(concatFile, script.toString(), StandardCharsets.UTF_8);
+    return new Prepared(directory, concatFile);
   }
 
-  private static String drawtext(
-      String font,
-      WindowPlanner.ClipPiece piece,
-      double exportedStart,
-      double exportedEnd,
-      boolean first,
-      boolean last) {
-    double offset = RecordingClock.gmtimeOffsetSeconds(piece, exportedStart);
-    String text =
-        "%{pts\\:gmtime\\:"
-            + formatOffset(offset)
-            + "\\:%Y-%m-%d %H\\\\\\:%M\\\\\\:%S}";
-    StringBuilder draw = new StringBuilder();
-    draw.append("drawtext=").append(font);
-    draw.append(":text='").append(text).append("'");
-    draw.append(":fontsize='max(18\\,h/18)'");
-    draw.append(":fontcolor=white");
-    draw.append(":borderw=2");
-    draw.append(":bordercolor=black");
-    draw.append(":box=1");
-    draw.append(":boxcolor=black@0.65");
-    draw.append(":boxborderw=8");
-    draw.append(":x=16");
-    draw.append(":y=h-th-16");
-    String enable = enableExpression(exportedStart, exportedEnd, first, last);
-    if (enable != null) {
-      draw.append(":enable='").append(enable).append("'");
-    }
-    return draw.toString();
+  private static String fileLine(Path frame) {
+    String path = frame.toAbsolutePath().toString().replace("'", "'\\''");
+    return "file '" + path + "'\n";
   }
 
-  private static String enableExpression(double start, double end, boolean first, boolean last) {
-    if (first && last) {
-      return null;
-    }
-    if (first) {
-      return "lt(t," + formatOffset(end) + ")";
-    }
-    if (last) {
-      return "gte(t," + formatOffset(start) + ")";
-    }
-    return "gte(t," + formatOffset(start) + ")*lt(t," + formatOffset(end) + ")";
-  }
+  private static BufferedImage render(String text, int width, int height) {
+    BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+    Graphics2D graphics = image.createGraphics();
+    try {
+      graphics.setComposite(AlphaComposite.Clear);
+      graphics.fillRect(0, 0, width, height);
+      graphics.setComposite(AlphaComposite.SrcOver);
+      graphics.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+      graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
-  private static String fontOption() {
-    String fontFile = findFontFile();
-    if (fontFile == null) {
-      return "font=Sans";
+      int fontSize = Math.max(18, height / 18);
+      graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, fontSize));
+      FontMetrics metrics = graphics.getFontMetrics();
+      int padding = 8;
+      int boxWidth = metrics.stringWidth(text) + padding * 2;
+      int boxHeight = metrics.getHeight() + padding * 2;
+      int x = 16;
+      int y = Math.max(0, height - boxHeight - 16);
+
+      graphics.setColor(new Color(0, 0, 0, 166));
+      graphics.fillRect(x, y, boxWidth, boxHeight);
+      graphics.setColor(Color.WHITE);
+      graphics.drawString(text, x + padding, y + padding + metrics.getAscent());
+      return image;
+    } finally {
+      graphics.dispose();
     }
-    return "fontfile=" + escapeFilterPath(fontFile);
-  }
-
-  static String escapeFilterPath(String path) {
-    return path.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'");
-  }
-
-  private static String formatOffset(double seconds) {
-    return String.format(Locale.ROOT, "%.3f", seconds);
   }
 }

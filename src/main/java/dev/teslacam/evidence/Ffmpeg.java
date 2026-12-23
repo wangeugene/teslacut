@@ -59,49 +59,88 @@ final class Ffmpeg {
     }
 
     List<WindowPlanner.ClipPiece> pieces = window.pieces();
-    for (WindowPlanner.ClipPiece piece : pieces) {
-      command.add("-ss");
-      command.add(formatSeconds(piece.offsetSeconds()));
-      command.add("-t");
-      command.add(formatSeconds(piece.durationSeconds()));
-      command.add("-i");
-      command.add(piece.clip().path().toString());
-    }
-
-    String overlay = TimestampOverlay.videoFilter(window);
-    if (pieces.size() == 1) {
-      command.add("-vf");
-      command.add(overlay);
-    } else {
-      StringBuilder filter = new StringBuilder();
-      for (int i = 0; i < pieces.size(); i++) {
-        filter.append('[').append(i).append(":v]");
+    VideoSize size = videoSize(pieces.getFirst().clip().path());
+    try (TimestampOverlay.Prepared overlay = TimestampOverlay.prepare(window, size.width(), size.height())) {
+      for (WindowPlanner.ClipPiece piece : pieces) {
+        command.add("-ss");
+        command.add(formatSeconds(piece.offsetSeconds()));
+        command.add("-t");
+        command.add(formatSeconds(piece.durationSeconds()));
+        command.add("-i");
+        command.add(piece.clip().path().toString());
       }
-      filter.append("concat=n=").append(pieces.size()).append(":v=1:a=0[v];[v]");
-      filter.append(overlay);
-      filter.append("[vout]");
+      command.add("-f");
+      command.add("concat");
+      command.add("-safe");
+      command.add("0");
+      command.add("-i");
+      command.add(overlay.concatFile().toString());
+
       command.add("-filter_complex");
-      command.add(filter.toString());
+      command.add(overlayFilter(pieces.size()));
       command.add("-map");
       command.add("[vout]");
+      command.add("-an");
+      command.add("-c:v");
+      command.add("libx264");
+      command.add("-preset");
+      command.add("veryfast");
+      command.add("-crf");
+      command.add("18");
+      command.add("-pix_fmt");
+      command.add("yuv420p");
+      command.add("-movflags");
+      command.add("+faststart");
+      command.add(output.toString());
+      run(command, 120);
     }
-    command.add("-an");
-    command.add("-c:v");
-    command.add("libx264");
-    command.add("-preset");
-    command.add("veryfast");
-    command.add("-crf");
-    command.add("18");
-    command.add("-pix_fmt");
-    command.add("yuv420p");
-    command.add("-movflags");
-    command.add("+faststart");
-    command.add(output.toString());
-    run(command, 120);
     if (!Files.isRegularFile(output) || Files.size(output) == 0) {
       throw new IOException("ffmpeg did not write " + output);
     }
   }
+
+  private static String overlayFilter(int pieceCount) {
+    StringBuilder filter = new StringBuilder();
+    if (pieceCount == 1) {
+      filter.append("[0:v]");
+    } else {
+      for (int i = 0; i < pieceCount; i++) {
+        filter.append('[').append(i).append(":v]");
+      }
+      filter.append("concat=n=").append(pieceCount).append(":v=1:a=0[v];[v]");
+    }
+    filter.append('[').append(pieceCount).append(":v]overlay=0:0:format=auto[vout]");
+    return filter.toString();
+  }
+
+  private VideoSize videoSize(Path media) throws IOException {
+    String output =
+        run(
+            List.of(
+                ffprobe,
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height",
+                "-of",
+                "csv=p=0:s=x",
+                media.toString()),
+            30);
+    String line = output.lines().filter(value -> !value.isBlank()).findFirst().orElse("");
+    String[] parts = line.trim().split("x");
+    if (parts.length != 2) {
+      throw new IOException("ffprobe did not return a frame size for " + media + ": " + output.trim());
+    }
+    try {
+      return new VideoSize(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
+    } catch (NumberFormatException e) {
+      throw new IOException("ffprobe did not return a frame size for " + media + ": " + output.trim(), e);
+    }
+  }
+
+  private record VideoSize(int width, int height) {}
 
   void writeScreenshot(Path clip, double atSeconds, Path output) throws IOException {
     Files.createDirectories(output.getParent());
