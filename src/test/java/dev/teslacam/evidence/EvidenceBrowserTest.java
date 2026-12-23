@@ -57,6 +57,8 @@ class EvidenceBrowserTest {
             client.send(HttpRequest.newBuilder(URI.create(base + "/")).GET().build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(200, page.statusCode());
         assertTrue(page.body().contains("Parent folders"));
+        assertTrue(page.body().contains("screenshotMatchingEvent"));
+        assertTrue(page.body().contains("event-match"));
 
         HttpResponse<String> catalog =
             client.send(

@@ -77,7 +77,7 @@ Browse an exported folder in a column view. The first column is the parent folde
 java -jar target/teslacam-evidence-1.0.0.jar browse ./teslacam-evidence
 ```
 
-That opens `http://127.0.0.1:4173/`. The page is plain HTML, CSS, and JavaScript served by the same jar.
+That opens `http://127.0.0.1:4173/`. The page is plain HTML, CSS, and JavaScript served by the same jar. Under the screenshots, the timestamp that matches the `event.json` time is shown in red. If that exact second was not captured, the nearest screenshot's timestamp is red instead.
 
 ## Output
 
