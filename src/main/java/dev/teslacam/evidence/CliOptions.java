@@ -61,10 +61,13 @@ record CliOptions(
 
   static String usage() {
     return """
-        Usage: teslacam-evidence <TeslaCam-folder> [options]
+        Usage:
+          teslacam-evidence <TeslaCam-folder> [options]
+          teslacam-evidence browse <evidence-folder> [--port N]
 
         Cut a 10-second front-camera clip around each Jump To Event timestamp,
         burn the recording time into the clip and JPEGs, and write 10 screenshots.
+        browse opens a column view of an evidence folder: parent folder, then event folder.
 
         Options:
           -o, --output DIR         Output folder (default: teslacam-evidence)

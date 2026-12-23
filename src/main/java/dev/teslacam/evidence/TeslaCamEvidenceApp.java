@@ -15,6 +15,10 @@ public final class TeslaCamEvidenceApp {
 
   static int run(String[] args) {
     try {
+      if (args.length > 0 && "browse".equals(args[0])) {
+        String[] browseArgs = java.util.Arrays.copyOfRange(args, 1, args.length);
+        return EvidenceBrowser.run(browseArgs);
+      }
       CliOptions options = CliOptions.parse(args);
       if (options.help()) {
         System.out.print(CliOptions.usage());

@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TeslaCam Evidence</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --column: 240px;
+      --line: #d6d6d6;
+      --chrome: #f5f5f5;
+      --row: #e8e8e8;
+      --selected: #0a64d6;
+      --text: #1d1d1f;
+      --muted: #6e6e73;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      font: 13px/1.3 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+      color: var(--text);
+      background: #fff;
+    }
+    #shell { display: flex; flex-direction: column; height: 100%; }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 40px;
+      padding: 0 14px;
+      background: var(--chrome);
+      border-bottom: 1px solid var(--line);
+      flex: none;
+    }
+    header strong { font-weight: 600; }
+    #path { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #columns { display: flex; min-height: 0; flex: 1; }
+    .column {
+      width: var(--column);
+      flex: none;
+      overflow: auto;
+      background: #fafafa;
+      border-right: 1px solid var(--line);
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      width: 100%;
+      height: 24px;
+      padding: 0 8px 0 12px;
+      border: 0;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      cursor: default;
+    }
+    .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .row .chevron { color: #8e8e93; margin-left: 6px; }
+    .row[aria-selected="true"] { background: var(--selected); color: #fff; }
+    .row[aria-selected="true"] .chevron { color: #fff; }
+    #preview { flex: 1; min-width: 0; overflow: auto; padding: 16px 20px 28px; }
+    #preview h1 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+    #meta { margin: 0 0 12px; color: var(--muted); }
+    video { display: block; width: min(100%, 960px); max-height: 52vh; background: #000; border-radius: 6px; }
+    #frames { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+    .frame {
+      width: 148px;
+      padding: 0;
+      border: 2px solid transparent;
+      border-radius: 6px;
+      background: #fff;
+      font: inherit;
+      color: inherit;
+      cursor: default;
+    }
+    .frame img { display: block; width: 100%; height: 96px; object-fit: cover; border-radius: 4px; background: var(--row); }
+    .frame span { display: block; padding: 4px 2px 2px; color: var(--muted); font-size: 11px; }
+    .frame[aria-pressed="true"] { border-color: var(--selected); }
+    #empty { color: var(--muted); padding: 24px; }
+    footer {
+      height: 24px;
+      padding: 4px 12px;
+      background: var(--chrome);
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      flex: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="shell">
+    <header>
+      <strong>Evidence</strong>
+      <div id="path"></div>
+    </header>
+    <div id="columns">
+      <div id="buckets" class="column" role="listbox" aria-label="Parent folders"></div>
+      <div id="events" class="column" role="listbox" aria-label="Event folders"></div>
+      <div id="preview"></div>
+    </div>
+    <footer id="status"></footer>
+  </div>
+  <script>
+    const bucketsEl = document.getElementById("buckets");
+    const eventsEl = document.getElementById("events");
+    const previewEl = document.getElementById("preview");
+    const pathEl = document.getElementById("path");
+    const statusEl = document.getElementById("status");
+
+    let buckets = [];
+    let bucketName = null;
+    let eventName = null;
+    let activeColumn = "buckets";
+    let previewToken = 0;
+
+    function mediaUrl(relative) {
+      return "/media/" + relative.split("/").map(encodeURIComponent).join("/");
+    }
+
+    function currentBucket() {
+      return buckets.find((bucket) => bucket.name === bucketName) || null;
+    }
+
+    function currentEvent() {
+      const bucket = currentBucket();
+      if (!bucket) return null;
+      return bucket.events.find((event) => event.name === eventName) || null;
+    }
+
+    function selectBucket(name, nextEvent) {
+      bucketName = name;
+      const bucket = currentBucket();
+      const events = bucket ? bucket.events : [];
+      eventName = events.some((event) => event.name === nextEvent) ? nextEvent : (events[0] ? events[0].name : null);
+      writeHash();
+      render();
+    }
+
+    function selectEvent(name) {
+      eventName = name;
+      activeColumn = "events";
+      writeHash();
+      render();
+    }
+
+    function writeHash() {
+      if (!bucketName) return;
+      const next = "#" + encodeURIComponent(bucketName) + (eventName ? "/" + encodeURIComponent(eventName) : "");
+      if (location.hash !== next) history.replaceState(null, "", next);
+    }
+
+    function readHash() {
+      const raw = location.hash.replace(/^#/, "");
+      if (!raw) return;
+      const [bucketPart, eventPart] = raw.split("/");
+      const bucket = decodeURIComponent(bucketPart || "");
+      const event = eventPart ? decodeURIComponent(eventPart) : null;
+      if (buckets.some((item) => item.name === bucket)) selectBucket(bucket, event);
+    }
+
+    function renderColumns() {
+      bucketsEl.replaceChildren(...buckets.map((bucket) => row(bucket.name, bucket.name === bucketName, true, () => {
+        activeColumn = "buckets";
+        selectBucket(bucket.name, eventName);
+      })));
+      const bucket = currentBucket();
+      const events = bucket ? bucket.events : [];
+      eventsEl.replaceChildren(...events.map((event) => row(event.name, event.name === eventName, false, () => selectEvent(event.name))));
+      const count = bucket ? bucket.events.length : 0;
+      statusEl.textContent = bucket ? count + (count === 1 ? " event" : " events") : "";
+    }
+
+    function row(name, selected, chevron, onClick) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "row";
+      button.setAttribute("role", "option");
+      button.setAttribute("aria-selected", selected ? "true" : "false");
+      button.dataset.name = name;
+      const label = document.createElement("span");
+      label.className = "name";
+      label.textContent = name;
+      button.append(label);
+      if (chevron) {
+        const mark = document.createElement("span");
+        mark.className = "chevron";
+        mark.textContent = "›";
+        button.append(mark);
+      }
+      button.addEventListener("click", onClick);
+      return button;
+    }
+
+    async function renderPreview() {
+      const token = ++previewToken;
+      const bucket = currentBucket();
+      const event = currentEvent();
+      pathEl.textContent = bucket && event ? bucket.name + "  ›  " + event.name : "";
+      previewEl.replaceChildren();
+      if (!event) {
+        const empty = document.createElement("p");
+        empty.id = "empty";
+        empty.textContent = buckets.length ? "Select an event folder." : "This folder has no evidence events.";
+        previewEl.append(empty);
+        return;
+      }
+
+      const title = document.createElement("h1");
+      title.textContent = event.name;
+      const meta = document.createElement("p");
+      meta.id = "meta";
+      meta.textContent = bucket.name;
+      previewEl.append(title, meta);
+
+      let manifest = null;
+      if (event.clip || event.frames.length) {
+        try {
+          const response = await fetch(mediaUrl(bucket.name + "/" + event.name + "/manifest.json"));
+          if (response.ok) manifest = await response.json();
+        } catch (error) {
+          manifest = null;
+        }
+      }
+      if (token !== previewToken) return;
+
+      if (manifest) {
+        const bits = [manifest.eventTimestamp, manifest.reason, manifest.city].filter(Boolean);
+        if (bits.length) meta.textContent = bucket.name + " · " + bits.join(" · ");
+      }
+
+      if (event.clip) {
+        const video = document.createElement("video");
+        video.controls = true;
+        video.preload = "metadata";
+        video.src = mediaUrl(event.clip);
+        previewEl.append(video);
+      }
+
+      const frames = document.createElement("div");
+      frames.id = "frames";
+      const byFile = new Map((manifest && manifest.screenshots ? manifest.screenshots : []).map((shot) => [shot.file, shot]));
+      for (const frame of event.frames) {
+        const file = frame.split("/").pop();
+        const shot = byFile.get(file);
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "frame";
+        button.setAttribute("aria-pressed", "false");
+        const image = document.createElement("img");
+        image.alt = shot && shot.overlayText ? shot.overlayText : file;
+        image.src = mediaUrl(frame);
+        const caption = document.createElement("span");
+        caption.textContent = shot && shot.overlayText ? shot.overlayText : file;
+        button.append(image, caption);
+        button.addEventListener("click", () => {
+          for (const other of frames.querySelectorAll(".frame")) other.setAttribute("aria-pressed", "false");
+          button.setAttribute("aria-pressed", "true");
+          const video = previewEl.querySelector("video");
+          if (video && shot && Number.isFinite(shot.atSeconds)) {
+            video.currentTime = shot.atSeconds;
+            video.focus();
+          }
+        });
+        frames.append(button);
+      }
+      previewEl.append(frames);
+    }
+
+    function render() {
+      renderColumns();
+      renderPreview();
+      const selected = (activeColumn === "events" ? eventsEl : bucketsEl).querySelector('[aria-selected="true"]');
+      if (selected) selected.scrollIntoView({ block: "nearest" });
+    }
+
+    document.addEventListener("keydown", (event) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const column = activeColumn === "events" ? eventsEl : bucketsEl;
+      const rows = [...column.querySelectorAll(".row")];
+      const index = rows.findIndex((row) => row.getAttribute("aria-selected") === "true");
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        if (!rows.length) return;
+        event.preventDefault();
+        const next = event.key === "ArrowDown" ? Math.min(rows.length - 1, index + 1) : Math.max(0, index - 1);
+        const name = rows[next].dataset.name;
+        if (activeColumn === "events") selectEvent(name);
+        else selectBucket(name, null);
+      } else if (event.key === "ArrowRight" && activeColumn === "buckets" && currentBucket()) {
+        event.preventDefault();
+        activeColumn = "events";
+        render();
+      } else if (event.key === "ArrowLeft" && activeColumn === "events") {
+        event.preventDefault();
+        activeColumn = "buckets";
+        render();
+      }
+    });
+
+    fetch("/api/catalog")
+      .then((response) => response.json())
+      .then((catalog) => {
+        buckets = catalog.buckets || [];
+        if (location.hash) readHash();
+        if (!bucketName && buckets.length) {
+          selectBucket(buckets[0].name, buckets[0].events[0] && buckets[0].events[0].name);
+        } else if (!bucketName) {
+          render();
+        }
+      })
+      .catch((error) => {
+        previewEl.textContent = "Could not load the evidence catalog. " + error;
+      });
+  </script>
+</body>
+</html>
