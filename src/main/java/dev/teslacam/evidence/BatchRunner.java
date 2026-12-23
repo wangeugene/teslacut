@@ -26,6 +26,15 @@ final class BatchRunner {
   }
 
   BatchReport run(List<TeslaCamScanner.EventFolder> events) throws Exception {
+    int removed = EvidenceProcessor.clearExportedMedia(options.output());
+    if (removed > 0) {
+      System.out.printf(
+          Locale.ROOT,
+          "Removed %d previous export file%s from %s%n",
+          removed,
+          removed == 1 ? "" : "s",
+          options.output().toAbsolutePath());
+    }
     Files.createDirectories(options.output());
     EvidenceProcessor processor = new EvidenceProcessor(ffmpeg, options.output(), options.clipSeconds());
     Semaphore slots = new Semaphore(options.workers());

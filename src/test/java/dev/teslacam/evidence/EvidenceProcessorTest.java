@@ -1,6 +1,7 @@
 package dev.teslacam.evidence;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -59,6 +60,32 @@ class EvidenceProcessorTest {
     assertTrue(manifest.contains("\"overlayText\": \"2026-03-25 14:19:45\""));
     assertTrue(manifest.contains("\"sourceFile\": \"2026-03-25_14-19-26-front.mp4\""));
     assertTrue(jpegHasTimestampInTheTopLeft(eventOut.resolve("frame-01.jpg")));
+  }
+
+  @Test
+  void removesOldClipsAndJpegsBeforeANewExport() throws Exception {
+    Path output = temp.resolve("evidence");
+    Path stale = output.resolve("SavedClips").resolve("2026-01-01_00-00-00");
+    Files.createDirectories(stale);
+    Files.write(stale.resolve("event-front-10s.mp4"), new byte[] {1});
+    Files.write(stale.resolve("frame-01.jpg"), new byte[] {2});
+    Files.write(stale.resolve("frame-11.jpg"), new byte[] {3});
+    Files.writeString(stale.resolve("manifest.json"), "{}");
+
+    Path notes = output.resolve("notes");
+    Files.createDirectories(notes);
+    Files.writeString(notes.resolve("notes.txt"), "keep");
+    Files.write(notes.resolve("frame-01.jpg"), new byte[] {4});
+
+    Path sourceNamedClip = output.resolve("SavedClips").resolve("2026-03-25_14-19-26-front.mp4");
+    Files.write(sourceNamedClip, new byte[] {5});
+
+    assertEquals(5, EvidenceProcessor.clearExportedMedia(output));
+    assertFalse(Files.exists(stale));
+    assertFalse(Files.exists(notes.resolve("frame-01.jpg")));
+    assertEquals("keep", Files.readString(notes.resolve("notes.txt")));
+    assertTrue(Files.isRegularFile(sourceNamedClip));
+    assertEquals(0, EvidenceProcessor.clearExportedMedia(temp.resolve("missing-output")));
   }
 
   @Test

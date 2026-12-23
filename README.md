@@ -94,6 +94,8 @@ teslacam-evidence/
     ...
 ```
 
+A new export first removes previously generated clips and JPEGs from the output folder. An event folder that contains only those files and its `manifest.json` is removed. Files that are not generated exports are left in place.
+
 The window is centered on the event. `--seconds 15` is 7.5 seconds before it and 7.5 seconds after it. If the event sits near the start or end of the saved footage, the clip is shortened to the frames that exist, and the screenshot count follows that shorter length. If the window crosses a one-minute file boundary, the tool joins the neighboring `*-front.mp4` segments and skips any overlapping lead-in.
 
 Each exported frame shows the recording time in the top-left corner, formatted as `yyyy-MM-dd HH:mm:ss`, with no background box. That time is the start encoded in the original `*-front.mp4` filename plus the elapsed playback inside that source segment. When the window crosses a file boundary, the overlay follows whichever source clip the current frame came from. Screenshots are taken from the timestamped clip at the midpoint of each second, so the JPEGs carry the same overlay.

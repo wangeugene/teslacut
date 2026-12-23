@@ -8,9 +8,11 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.stream.Stream;
 
 final class EvidenceProcessor {
   static final String CLIP_FILENAME = "event-front.mp4";
@@ -32,6 +34,30 @@ final class EvidenceProcessor {
   /** One screenshot per second of footage that was actually exported. */
   static int screenshotCount(double exportedSeconds) {
     return Math.max(1, (int) Math.round(exportedSeconds));
+  }
+
+  /**
+   * Deletes previously generated clips and JPEGs under the export folder before a new run writes
+   * replacements. An event folder that contains only those files and its manifest is removed, so a
+   * clip that is no longer in the source does not stay behind. Other files are left in place.
+   */
+  static int clearExportedMedia(Path outputRoot) throws IOException {
+    if (!Files.isDirectory(outputRoot)) {
+      return 0;
+    }
+    int removed = 0;
+    List<Path> directories;
+    try (Stream<Path> walk = Files.walk(outputRoot)) {
+      directories =
+          walk.filter(Files::isDirectory)
+              .sorted(Comparator.comparingInt(Path::getNameCount).reversed())
+              .toList();
+    }
+    for (Path directory : directories) {
+      removed += clearGeneratedFiles(directory);
+    }
+    removeEmptyDirectories(outputRoot);
+    return removed;
   }
 
   EventResult process(TeslaCamScanner.EventFolder event) {
@@ -69,16 +95,64 @@ final class EvidenceProcessor {
   }
 
   private static void clearPreviousExport(Path outputDirectory) throws IOException {
-    try (DirectoryStream<Path> stream = Files.newDirectoryStream(outputDirectory)) {
+    clearGeneratedFiles(outputDirectory);
+  }
+
+  private static int clearGeneratedFiles(Path directory) throws IOException {
+    List<Path> files = new ArrayList<>();
+    try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory)) {
       for (Path path : stream) {
-        String name = path.getFileName().toString();
-        boolean previousClip = name.startsWith("event-front") && name.endsWith(".mp4");
-        boolean previousFrame = name.startsWith("frame-") && name.endsWith(".jpg");
-        if (previousClip || previousFrame) {
-          Files.deleteIfExists(path);
+        if (Files.isRegularFile(path)) {
+          files.add(path);
         }
       }
     }
+    boolean onlyExportArtifacts = files.stream().allMatch(path -> isExportArtifact(path.getFileName().toString()));
+    int removed = 0;
+    for (Path path : files) {
+      String name = path.getFileName().toString();
+      boolean clipOrJpeg = isGeneratedClip(name) || isGeneratedJpeg(name);
+      boolean staleManifest = onlyExportArtifacts && name.equals("manifest.json");
+      if (clipOrJpeg || staleManifest) {
+        Files.deleteIfExists(path);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  private static void removeEmptyDirectories(Path outputRoot) throws IOException {
+    List<Path> directories;
+    try (Stream<Path> walk = Files.walk(outputRoot)) {
+      directories =
+          walk.filter(Files::isDirectory)
+              .filter(path -> !path.equals(outputRoot))
+              .sorted(Comparator.comparingInt(Path::getNameCount).reversed())
+              .toList();
+    }
+    for (Path directory : directories) {
+      if (isEmptyDirectory(directory)) {
+        Files.deleteIfExists(directory);
+      }
+    }
+  }
+
+  private static boolean isEmptyDirectory(Path directory) throws IOException {
+    try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory)) {
+      return !stream.iterator().hasNext();
+    }
+  }
+
+  private static boolean isExportArtifact(String name) {
+    return isGeneratedClip(name) || isGeneratedJpeg(name) || name.equals("manifest.json");
+  }
+
+  private static boolean isGeneratedClip(String name) {
+    return name.startsWith("event-front") && name.endsWith(".mp4");
+  }
+
+  private static boolean isGeneratedJpeg(String name) {
+    return name.startsWith("frame-") && name.endsWith(".jpg");
   }
 
   private List<TimedFrontClip> loadFrontClips(Path eventDirectory) throws IOException {
