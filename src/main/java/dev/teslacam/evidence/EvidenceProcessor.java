@@ -7,7 +7,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -17,6 +16,8 @@ final class EvidenceProcessor {
   static final int SCREENSHOT_COUNT = 10;
 
   record EventResult(Path eventDirectory, Path outputDirectory, boolean success, String message) {}
+
+  private record Screenshot(Path path, double atSeconds, RecordingClock.FrameTime frameTime) {}
 
   private final Ffmpeg ffmpeg;
   private final Path outputRoot;
@@ -38,12 +39,13 @@ final class EvidenceProcessor {
       ffmpeg.cutClip(window, clip);
 
       double clipDuration = ffmpeg.durationSeconds(clip);
-      List<Path> screenshots = new ArrayList<>();
+      List<Screenshot> screenshots = new ArrayList<>();
       for (int i = 0; i < SCREENSHOT_COUNT; i++) {
         double at = clipDuration * (i + 0.5) / SCREENSHOT_COUNT;
+        double seek = Math.min(at, Math.max(0, clipDuration - 0.05));
         Path screenshot = outputDirectory.resolve(String.format(Locale.ROOT, "frame-%02d.jpg", i + 1));
-        ffmpeg.writeScreenshot(clip, Math.min(at, Math.max(0, clipDuration - 0.05)), screenshot);
-        screenshots.add(screenshot);
+        ffmpeg.writeScreenshot(clip, seek, screenshot);
+        screenshots.add(new Screenshot(screenshot, seek, RecordingClock.at(window, seek)));
       }
 
       writeManifest(outputDirectory, event, metadata, window, clip, screenshots, clipDuration);
@@ -79,7 +81,7 @@ final class EvidenceProcessor {
       EventMetadata metadata,
       WindowPlanner.PlannedWindow window,
       Path clip,
-      List<Path> screenshots,
+      List<Screenshot> screenshots,
       double clipDuration)
       throws IOException {
     StringBuilder json = new StringBuilder();
@@ -94,14 +96,24 @@ final class EvidenceProcessor {
     json.append("  \"clipDurationSeconds\": ").append(String.format(Locale.ROOT, "%.3f", clipDuration)).append(",\n");
     json.append("  \"clip\": ").append(quote(clip.getFileName().toString())).append(",\n");
     json.append("  \"clipSha256\": ").append(quote(sha256(clip))).append(",\n");
+    json.append("  \"timestampOverlay\": {\n");
+    json.append("    \"format\": ").append(quote(RecordingClock.OVERLAY_FORMAT_NAME)).append(",\n");
+    json.append("    \"source\": ")
+        .append(quote("original clip filename start time plus elapsed playback in that segment"))
+        .append("\n");
+    json.append("  },\n");
     json.append("  \"pieces\": [\n");
     for (int i = 0; i < window.pieces().size(); i++) {
       WindowPlanner.ClipPiece piece = window.pieces().get(i);
       json.append("    {\n");
       json.append("      \"file\": ").append(quote(piece.clip().path().getFileName().toString())).append(",\n");
+      json.append("      \"segmentStart\": ").append(quote(piece.clip().start().toString())).append(",\n");
       json.append("      \"offsetSeconds\": ").append(String.format(Locale.ROOT, "%.3f", piece.offsetSeconds())).append(",\n");
       json.append("      \"durationSeconds\": ")
           .append(String.format(Locale.ROOT, "%.3f", piece.durationSeconds()))
+          .append(",\n");
+      json.append("      \"recordingStart\": ")
+          .append(quote(RecordingClock.pieceWallStart(piece).toString()))
           .append("\n");
       json.append("    }");
       json.append(i + 1 == window.pieces().size() ? "\n" : ",\n");
@@ -109,12 +121,19 @@ final class EvidenceProcessor {
     json.append("  ],\n");
     json.append("  \"screenshots\": [\n");
     for (int i = 0; i < screenshots.size(); i++) {
-      Path screenshot = screenshots.get(i);
-      json.append("    {\"file\": ")
-          .append(quote(screenshot.getFileName().toString()))
-          .append(", \"sha256\": ")
-          .append(quote(sha256(screenshot)))
-          .append("}");
+      Screenshot screenshot = screenshots.get(i);
+      RecordingClock.FrameTime frameTime = screenshot.frameTime();
+      json.append("    {\n");
+      json.append("      \"file\": ").append(quote(screenshot.path().getFileName().toString())).append(",\n");
+      json.append("      \"sha256\": ").append(quote(sha256(screenshot.path()))).append(",\n");
+      json.append("      \"atSeconds\": ").append(String.format(Locale.ROOT, "%.3f", screenshot.atSeconds())).append(",\n");
+      json.append("      \"recordingTime\": ").append(quote(frameTime.recordingTime().toString())).append(",\n");
+      json.append("      \"overlayText\": ").append(quote(frameTime.overlayText())).append(",\n");
+      json.append("      \"sourceFile\": ").append(quote(frameTime.sourceFile())).append(",\n");
+      json.append("      \"sourceOffsetSeconds\": ")
+          .append(String.format(Locale.ROOT, "%.3f", frameTime.sourceOffsetSeconds()))
+          .append("\n");
+      json.append("    }");
       json.append(i + 1 == screenshots.size() ? "\n" : ",\n");
     }
     json.append("  ]\n");

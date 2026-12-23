@@ -63,8 +63,8 @@ record CliOptions(
     return """
         Usage: teslacam-evidence <TeslaCam-folder> [options]
 
-        Cut a 10-second front-camera clip around each Jump To Event timestamp and
-        write 10 JPEG screenshots from that clip.
+        Cut a 10-second front-camera clip around each Jump To Event timestamp,
+        burn the recording time into the clip and JPEGs, and write 10 screenshots.
 
         Options:
           -o, --output DIR         Output folder (default: teslacam-evidence)

@@ -52,7 +52,12 @@ class EvidenceProcessorTest {
       assertEquals((byte) 0xFF, header[0]);
       assertEquals((byte) 0xD8, header[1]);
     }
-    assertTrue(Files.readString(eventOut.resolve("manifest.json")).contains("2026-03-25T14:19:52"));
+    String manifest = Files.readString(eventOut.resolve("manifest.json"));
+    assertTrue(manifest.contains("2026-03-25T14:19:52"));
+    assertTrue(manifest.contains("\"timestampOverlay\""));
+    assertTrue(manifest.contains("\"overlayText\": \"2026-03-25 14:19:47\""));
+    assertTrue(manifest.contains("\"sourceFile\": \"2026-03-25_14-19-26-front.mp4\""));
+    assertTrue(jpegHasContrastingOverlay(eventOut.resolve("frame-01.jpg")));
   }
 
   @Test
@@ -80,6 +85,33 @@ class EvidenceProcessorTest {
     String manifest = Files.readString(eventOut.resolve("manifest.json"));
     assertTrue(manifest.contains("2026-03-25_14-19-26-front.mp4"));
     assertTrue(manifest.contains("2026-03-25_14-20-26-front.mp4"));
+    assertTrue(manifest.contains("\"overlayText\": \"2026-03-25 14:20:19\""));
+    assertTrue(manifest.contains("\"overlayText\": \"2026-03-25 14:20:26\""));
+    assertTrue(manifest.contains("\"sourceFile\": \"2026-03-25_14-20-26-front.mp4\""));
+    assertTrue(jpegHasContrastingOverlay(eventOut.resolve("frame-01.jpg")));
+    assertTrue(jpegHasContrastingOverlay(eventOut.resolve("frame-10.jpg")));
+  }
+
+  private static boolean jpegHasContrastingOverlay(Path jpeg) throws Exception {
+    var image = javax.imageio.ImageIO.read(jpeg.toFile());
+    int dark = 0;
+    int light = 0;
+    int y0 = Math.max(0, image.getHeight() - 48);
+    for (int y = y0; y < image.getHeight(); y++) {
+      for (int x = 0; x < Math.min(image.getWidth(), 280); x++) {
+        int rgb = image.getRGB(x, y);
+        int r = (rgb >> 16) & 0xff;
+        int g = (rgb >> 8) & 0xff;
+        int b = rgb & 0xff;
+        int luma = (r + g + b) / 3;
+        if (luma < 40) {
+          dark++;
+        } else if (luma > 200) {
+          light++;
+        }
+      }
+    }
+    return dark > 50 && light > 20;
   }
 
   private static void writeClip(Path output, int seconds, String color) throws Exception {

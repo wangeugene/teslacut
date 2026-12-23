@@ -7,7 +7,8 @@ For every `SavedClips` and `SentryClips` event, it:
 1. Reads the **Jump To Event** timestamp from `event.json`
 2. Cuts a **10-second** clip from the front camera (`*-front.mp4`), centered on that timestamp
 3. Writes **10 JPEG screenshots** from that clip
-4. Writes a `manifest.json` with source offsets and SHA-256 hashes
+4. Burns the **wall-clock recording time** into the clip and the JPEGs
+5. Writes a `manifest.json` with source offsets, recording times, and SHA-256 hashes
 
 `RecentClips` is the rolling drive buffer. Those files have no event timestamp, so the tool counts them and leaves them unchanged.
 
@@ -78,7 +79,9 @@ teslacam-evidence/
 
 The 10-second window is 5 seconds before the event through 5 seconds after it. If the event sits near the start or end of the saved footage, the clip is shortened to the frames that exist. If the window crosses a one-minute file boundary, the tool joins the neighboring `*-front.mp4` segments and skips any overlapping lead-in.
 
-Screenshots are taken at the midpoint of each tenth of the finished clip.
+Each exported frame shows the recording time in the lower-left corner, formatted as `yyyy-MM-dd HH:mm:ss`. That time is the start encoded in the original `*-front.mp4` filename plus the elapsed playback inside that source segment. When the 10-second window crosses a file boundary, the overlay follows whichever source clip the current frame came from. Screenshots are taken from the timestamped clip at the midpoint of each tenth, so the JPEGs carry the same overlay.
+
+`manifest.json` records the overlay format, each source piece's filename start and recording start, and each screenshot's recording time, source file, and source offset.
 
 ## Tests
 

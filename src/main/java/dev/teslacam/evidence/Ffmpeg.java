@@ -68,40 +68,34 @@ final class Ffmpeg {
       command.add(piece.clip().path().toString());
     }
 
+    String overlay = TimestampOverlay.videoFilter(window);
     if (pieces.size() == 1) {
-      command.add("-an");
-      command.add("-c:v");
-      command.add("libx264");
-      command.add("-preset");
-      command.add("veryfast");
-      command.add("-crf");
-      command.add("18");
-      command.add("-pix_fmt");
-      command.add("yuv420p");
-      command.add("-movflags");
-      command.add("+faststart");
+      command.add("-vf");
+      command.add(overlay);
     } else {
       StringBuilder filter = new StringBuilder();
       for (int i = 0; i < pieces.size(); i++) {
         filter.append('[').append(i).append(":v]");
       }
-      filter.append("concat=n=").append(pieces.size()).append(":v=1:a=0[v]");
+      filter.append("concat=n=").append(pieces.size()).append(":v=1:a=0[v];[v]");
+      filter.append(overlay);
+      filter.append("[vout]");
       command.add("-filter_complex");
       command.add(filter.toString());
       command.add("-map");
-      command.add("[v]");
-      command.add("-an");
-      command.add("-c:v");
-      command.add("libx264");
-      command.add("-preset");
-      command.add("veryfast");
-      command.add("-crf");
-      command.add("18");
-      command.add("-pix_fmt");
-      command.add("yuv420p");
-      command.add("-movflags");
-      command.add("+faststart");
+      command.add("[vout]");
     }
+    command.add("-an");
+    command.add("-c:v");
+    command.add("libx264");
+    command.add("-preset");
+    command.add("veryfast");
+    command.add("-crf");
+    command.add("18");
+    command.add("-pix_fmt");
+    command.add("yuv420p");
+    command.add("-movflags");
+    command.add("+faststart");
     command.add(output.toString());
     run(command, 120);
     if (!Files.isRegularFile(output) || Files.size(output) == 0) {
