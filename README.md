@@ -62,6 +62,14 @@ Preview the scan without cutting video:
 java -jar target/teslacam-evidence-1.0.0.jar /path/to/TeslaCam --dry-run
 ```
 
+Browse an exported folder in a column view. The first column is the parent folder (`SavedClips` or `SentryClips`), and the second is the event folder:
+
+```bash
+java -jar target/teslacam-evidence-1.0.0.jar browse ./teslacam-evidence
+```
+
+That opens `http://127.0.0.1:4173/`. The page is plain HTML, CSS, and JavaScript served by the same jar.
+
 ## Output
 
 ```text
