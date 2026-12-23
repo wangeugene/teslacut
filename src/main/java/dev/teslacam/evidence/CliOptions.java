@@ -47,15 +47,34 @@ record CliOptions(
       }
     }
 
-    if (help) {
-      return new CliOptions(Path.of("."), output, workers, clipSeconds, 1, ffmpeg, ffprobe, dryRun, true);
+    if (positional.size() > 1) {
+      throw new UsageException("Pass at most one TeslaCam folder, SavedClips/SentryClips folder, or event folder.");
     }
-    if (positional.size() != 1) {
-      throw new UsageException("Pass the TeslaCam folder, a SavedClips/SentryClips folder, or one event folder.");
-    }
-    input = Path.of(positional.getFirst());
+    input = positional.isEmpty() ? defaultTeslaCamFolder() : expandHome(positional.getFirst());
+    output = expandHome(output.toString());
     int threads = ffmpegThreads != null ? ffmpegThreads : (workers > 1 ? 2 : 0);
-    return new CliOptions(input, output, workers, clipSeconds, threads, ffmpeg, ffprobe, dryRun, false);
+    return new CliOptions(input, output, workers, clipSeconds, threads, ffmpeg, ffprobe, dryRun, help);
+  }
+
+  /** Built-in footage location. Press Enter in the menu, or pass another folder, to override it. */
+  static final String DEFAULT_TESLACAM_FOLDER = "~/LocalFiles/TeslaCam/";
+
+  static Path defaultTeslaCamFolder() {
+    return expandHome(DEFAULT_TESLACAM_FOLDER);
+  }
+
+  /** Resolves a leading {@code ~} against the current user home each time the path is used. */
+  static Path expandHome(String raw) {
+    String value = raw.trim();
+    String home = System.getProperty("user.home");
+    if (value.equals("~") || value.equals("~/")) {
+      return Path.of(home);
+    }
+    if (value.startsWith("~/")) {
+      String rest = value.substring(2);
+      return rest.isEmpty() ? Path.of(home) : Path.of(home).resolve(rest);
+    }
+    return Path.of(value);
   }
 
   static int defaultWorkers() {
@@ -66,10 +85,12 @@ record CliOptions(
     return """
         Usage:
           teslacam-evidence
-          teslacam-evidence <TeslaCam-folder> [options]
+          teslacam-evidence [TeslaCam-folder] [options]
           teslacam-evidence browse <evidence-folder> [--port N]
 
         With no arguments, the app asks whether to export clips or browse them.
+        The TeslaCam folder defaults to ~/LocalFiles/TeslaCam/. Pass another folder,
+        or type one at the prompt, to use a different location.
 
         Cut a front-camera clip around each Jump To Event timestamp,
         burn the recording time into the clip and JPEGs, and write one screenshot per second.

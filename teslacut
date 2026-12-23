@@ -11,9 +11,14 @@ if ! command -v java >/dev/null 2>&1; then
 fi
 
 jar="$(find target -maxdepth 1 -name 'teslacam-evidence-*.jar' ! -name 'original-*' -print -quit 2>/dev/null || true)"
-if [[ -z "$jar" ]]; then
+# A new terminal tab does not recompile by itself. Rebuild when sources are newer than the jar.
+stale=""
+if [[ -n "$jar" ]]; then
+  stale="$(find src pom.xml -newer "$jar" -print -quit 2>/dev/null || true)"
+fi
+if [[ -z "$jar" || -n "$stale" ]]; then
   if ! command -v mvn >/dev/null 2>&1; then
-    echo "The jar is missing and Maven is not on PATH." >&2
+    echo "The jar is missing or out of date, and Maven is not on PATH." >&2
     exit 1
   fi
   mvn -q package

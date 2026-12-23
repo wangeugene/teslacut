@@ -46,7 +46,7 @@ The runnable jar is `target/teslacam-evidence-1.0.0.jar`.
 
 ## Run
 
-From the project folder, one command opens a menu. Choose export or browse, then press Enter to accept each default:
+From the project folder, one command opens a menu. It rebuilds the jar when the source is newer. Choose export or browse, then press Enter to accept each default:
 
 ```bash
 ./teslacut
@@ -54,7 +54,7 @@ From the project folder, one command opens a menu. Choose export or browse, then
 
 The same jar still accepts the full commands below.
 
-Point the tool at the `TeslaCam` folder copied from the car:
+The TeslaCam folder defaults to `~/LocalFiles/TeslaCam/`. Press Enter at the prompt to keep it, or type another path. The same override works on the command line:
 
 ```bash
 java -jar target/teslacam-evidence-1.0.0.jar /path/to/TeslaCam \

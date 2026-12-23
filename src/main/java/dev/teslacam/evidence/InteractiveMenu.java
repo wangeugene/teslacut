@@ -38,7 +38,7 @@ final class InteractiveMenu {
   }
 
   private static String[] exportArgs(BufferedReader in, PrintStream out) throws IOException {
-    String input = askRequired(in, out, "TeslaCam folder");
+    String input = ask(in, out, "TeslaCam folder", CliOptions.DEFAULT_TESLACAM_FOLDER);
     if (input == null) {
       return null;
     }
@@ -77,19 +77,6 @@ final class InteractiveMenu {
       return null;
     }
     return new String[] {"browse", folder};
-  }
-
-  private static String askRequired(BufferedReader in, PrintStream out, String label) throws IOException {
-    while (true) {
-      String value = ask(in, out, label, "");
-      if (value == null) {
-        return null;
-      }
-      if (!value.isBlank()) {
-        return value;
-      }
-      out.println(label + " is required.");
-    }
   }
 
   private static String ask(BufferedReader in, PrintStream out, String label, String fallback) throws IOException {

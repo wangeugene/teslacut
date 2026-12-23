@@ -37,6 +37,20 @@ class InteractiveMenuTest {
   }
 
   @Test
+  void exportUsesTheTeslaCamFolderDefault() throws Exception {
+    String[] args =
+        prompt(
+            """
+            1
+
+            teslacam-evidence
+
+
+            """);
+    assertEquals(CliOptions.DEFAULT_TESLACAM_FOLDER, args[0]);
+  }
+
+  @Test
   void browseUsesTheEvidenceFolderDefault() throws Exception {
     assertArrayEquals(new String[] {"browse", "teslacam-evidence"}, prompt("2\n\n"));
   }

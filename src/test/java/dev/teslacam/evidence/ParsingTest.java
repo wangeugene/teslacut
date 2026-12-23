@@ -33,6 +33,20 @@ class ParsingTest {
   }
 
   @Test
+  void defaultsTeslaCamFolderAndStillAcceptsAnotherPath() {
+    Path home = Path.of(System.getProperty("user.home"));
+    CliOptions defaults = CliOptions.parse(new String[0]);
+    assertEquals(home.resolve("LocalFiles/TeslaCam"), defaults.input());
+
+    CliOptions custom = CliOptions.parse(new String[] {"~/elsewhere/TeslaCam"});
+    assertEquals(home.resolve("elsewhere/TeslaCam"), custom.input());
+
+    CliOptions absolute = CliOptions.parse(new String[] {"/Volumes/USB/TeslaCam", "--output", "~/evidence"});
+    assertEquals(Path.of("/Volumes/USB/TeslaCam"), absolute.input());
+    assertEquals(home.resolve("evidence"), absolute.output());
+  }
+
+  @Test
   void parsesCurrentAndOlderFrontClipNames() {
     assertEquals(
         LocalDateTime.parse("2026-03-25T14:19:26"),
