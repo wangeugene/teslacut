@@ -48,7 +48,7 @@ record CliOptions(
     }
 
     if (positional.size() > 1) {
-      throw new UsageException("Pass at most one TeslaCam folder, SavedClips/SentryClips folder, or event folder.");
+      throw new UsageException("Pass at most one TeslaCam folder, SavedClips folder, or event folder.");
     }
     input = positional.isEmpty() ? defaultTeslaCamFolder() : expandHome(positional.getFirst());
     output = expandHome(output.toString());

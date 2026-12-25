@@ -45,8 +45,8 @@ public final class TeslaCamEvidenceApp {
       printScan(scan, options);
 
       if (scan.events().isEmpty()) {
-        System.err.println("No SavedClips or SentryClips event folders with event.json were found.");
-        System.err.println("Jump To Event needs that timestamp. RecentClips is the rolling drive buffer and has no event marker.");
+        System.err.println("No SavedClips event folders with event.json were found.");
+        System.err.println("Jump To Event needs that timestamp. SentryClips is skipped, and RecentClips is the rolling drive buffer with no event marker.");
         return 2;
       }
 
@@ -83,6 +83,12 @@ public final class TeslaCamEvidenceApp {
     System.out.printf(Locale.ROOT, "Clip length: %d seconds, with one screenshot per exported second%n", options.clipSeconds());
     System.out.printf(Locale.ROOT, "MP4 files found: %d%n", scan.mp4Count());
     System.out.printf(Locale.ROOT, "Event folders with Jump To Event metadata: %d%n", scan.events().size());
+    if (scan.sentryClipMp4Count() > 0) {
+      System.out.printf(
+          Locale.ROOT,
+          "SentryClips MP4 files skipped: %d%n",
+          scan.sentryClipMp4Count());
+    }
     if (scan.recentClipMp4Count() > 0) {
       System.out.printf(
           Locale.ROOT,

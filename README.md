@@ -2,7 +2,7 @@
 
 JDK 21 command-line tool that batch-processes a Tesla Model 3 `TeslaCam` folder for evidence review.
 
-For every `SavedClips` and `SentryClips` event, it:
+For every `SavedClips` event, it:
 
 1. Reads the **Jump To Event** timestamp from `event.json`
 2. Cuts a clip from the front camera (`*-front.mp4`), centered on that timestamp. The default length is **15 seconds** (`--seconds`)
@@ -10,7 +10,7 @@ For every `SavedClips` and `SentryClips` event, it:
 4. Burns the **wall-clock recording time** into the clip and the JPEGs
 5. Writes a `manifest.json` with source offsets, recording times, and SHA-256 hashes
 
-`RecentClips` is the rolling drive buffer. Those files have no event timestamp, so the tool counts them and leaves them unchanged.
+`SentryClips` is skipped. `RecentClips` is the rolling drive buffer and has no event timestamp, so both folders are counted and left unchanged.
 
 ## Is this a good multi-threading use case?
 
@@ -63,7 +63,7 @@ java -jar target/teslacam-evidence-1.0.0.jar /path/to/TeslaCam \
   --workers 6
 ```
 
-You can also pass `SavedClips`, `SentryClips`, or a single event folder.
+You can also pass `SavedClips` or a single event folder.
 
 Preview the scan without cutting video:
 
@@ -90,8 +90,6 @@ teslacam-evidence/
       ...
       frame-15.jpg
       manifest.json
-  SentryClips/
-    ...
 ```
 
 A new export first removes previously generated clips and JPEGs from the output folder. An event folder that contains only those files and its `manifest.json` is removed. Files that are not generated exports are left in place.

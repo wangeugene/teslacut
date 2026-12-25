@@ -27,6 +27,15 @@ class EvidenceProcessorTest {
     writeClip(event.resolve("2026-03-25_14-19-26-back.mp4"), 60, "blue");
     writeClip(event.resolve("2026-03-25_14-20-26-front.mp4"), 40, "green");
 
+    Path sentry = teslaCam.resolve("SentryClips").resolve("2026-03-25_14-30-00");
+    Files.createDirectories(sentry);
+    Files.writeString(
+        sentry.resolve("event.json"),
+        """
+        {"timestamp":"2026-03-25T14:29:30","reason":"sentry_aware_object_detection"}
+        """);
+    writeClip(sentry.resolve("2026-03-25_14-29-00-front.mp4"), 4, "yellow");
+
     Path recent = teslaCam.resolve("RecentClips");
     Files.createDirectories(recent);
     writeClip(recent.resolve("2026-03-25_15-00-00-front.mp4"), 4, "black");
@@ -59,7 +68,25 @@ class EvidenceProcessorTest {
     assertTrue(manifest.contains("\"clipSeconds\": 15"));
     assertTrue(manifest.contains("\"overlayText\": \"2026-03-25 14:19:45\""));
     assertTrue(manifest.contains("\"sourceFile\": \"2026-03-25_14-19-26-front.mp4\""));
+    assertFalse(Files.exists(output.resolve("SentryClips")));
     assertTrue(jpegHasTimestampInTheTopLeft(eventOut.resolve("frame-01.jpg")));
+  }
+
+  @Test
+  void skipsSentryClipsFolderWhenPassedDirectly() throws Exception {
+    Path sentryRoot = temp.resolve("SentryClips");
+    Path event = sentryRoot.resolve("2026-03-25_14-30-00");
+    Files.createDirectories(event);
+    Files.writeString(
+        event.resolve("event.json"),
+        """
+        {"timestamp":"2026-03-25T14:29:30","reason":"sentry_aware_object_detection"}
+        """);
+    writeClip(event.resolve("2026-03-25_14-29-00-front.mp4"), 4, "yellow");
+
+    TeslaCamScanner.ScanResult scan = new TeslaCamScanner().scan(sentryRoot);
+    assertTrue(scan.events().isEmpty());
+    assertEquals(1, scan.sentryClipMp4Count());
   }
 
   @Test

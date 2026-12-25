@@ -16,6 +16,7 @@ final class TeslaCamScanner {
       List<EventFolder> events,
       List<Path> skippedEventFolders,
       int mp4Count,
+      int sentryClipMp4Count,
       int recentClipMp4Count) {}
 
   ScanResult scan(Path input) throws IOException {
@@ -26,12 +27,16 @@ final class TeslaCamScanner {
 
     List<EventFolder> events = new ArrayList<>();
     List<Path> skipped = new ArrayList<>();
+    int sentry;
 
     if (looksLikeEventFolder(root)) {
       classify(root, bucketName(root), events, skipped);
+      sentry = 0;
+    } else if (isSentryClipsFolder(root)) {
+      sentry = countMp4(root);
     } else {
       collectBucket(root.resolve("SavedClips"), "SavedClips", events, skipped);
-      collectBucket(root.resolve("SentryClips"), "SentryClips", events, skipped);
+      sentry = countMp4(root.resolve("SentryClips"));
       if (events.isEmpty() && skipped.isEmpty()) {
         collectBucket(root, bucketName(root), events, skipped);
       }
@@ -40,7 +45,7 @@ final class TeslaCamScanner {
     events.sort(Comparator.comparing(event -> event.directory().getFileName().toString()));
     int recent = countMp4(root.resolve("RecentClips"));
     int mp4 = countMp4(root);
-    return new ScanResult(List.copyOf(events), List.copyOf(skipped), mp4, recent);
+    return new ScanResult(List.copyOf(events), List.copyOf(skipped), mp4, sentry, recent);
   }
 
   private static void collectBucket(
@@ -73,6 +78,11 @@ final class TeslaCamScanner {
     try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory, "*-front.mp4")) {
       return stream.iterator().hasNext();
     }
+  }
+
+  private static boolean isSentryClipsFolder(Path directory) {
+    Path fileName = directory.getFileName();
+    return fileName != null && fileName.toString().equals("SentryClips");
   }
 
   private static String bucketName(Path directory) {
