@@ -3,12 +3,14 @@
 const $ = id => document.getElementById(id);
 const chosen = new Map();
 const expanded = new Set();
-let state, stream, firstOpen = true, busy = false;
+let state, firstOpen = true, busy = false;
 const config = fetch("/api/uploads/config").then(response => response.json()).then(async options => {
   if (options.enabled) {
     const data = await request("/api/reports");
     $("mode").textContent = data.mock ? "Mock Mode" : "Live reporting";
     $("mode").classList.toggle("live", !data.mock);
+    applySnapshot(data);
+    watchUploads();
   }
   return options;
 });
@@ -46,7 +48,22 @@ async function request(url, body) {
 function applySnapshot(data) {
   if (state && state.version > data.version) return;
   state = data;
-  renderJobs();
+  updateUploadCounts(data.reports);
+  if (!$("manager").hidden) renderJobs();
+}
+
+// Both tabs use the same stream. An upload must not interrupt playback in the browser.
+function watchUploads() {
+  const stream = new EventSource("/api/uploads/events");
+  stream.onmessage = async event => {
+    if (Number(event.data) === state?.version) return;
+    try { applySnapshot(await request("/api/reports")); }
+    catch (error) { warn(error.message); }
+  };
+  stream.onerror = () => warn("Live updates disconnected. Reconnecting…");
+  stream.onopen = () => {
+    if ($("queue-error").textContent.startsWith("Live updates")) warn();
+  };
 }
 
 async function command(url, body = {}) {
@@ -68,10 +85,6 @@ function switchView(manager) {
   for (const id of ["columns", "status", "path"]) $(id).hidden = manager;
   $("manage-tab").setAttribute("aria-pressed", String(manager));
   $("browse-tab").setAttribute("aria-pressed", String(!manager));
-  if (!manager) {
-    stream?.close();
-    stream = null;
-  }
 }
 
 function editSelection(id) {
@@ -96,7 +109,10 @@ async function openManager(focusId) {
     }
     await Promise.all(buckets.flatMap(bucket => bucket.events.map(event => event.saving)));
     if ($("manager").hidden) return;
-    if (focusId) expanded.add(focusId);
+    if (focusId) {
+      expanded.clear();
+      expanded.add(focusId);
+    }
     await command("/api/uploads/prepare");
     if (!state || $("manager").hidden) return;
     if (firstOpen && !focusId && state.reports.length) {
@@ -104,18 +120,11 @@ async function openManager(focusId) {
       renderJobs();
     }
     firstOpen = false;
-    if (focusId) $("job-" + focusId)?.scrollIntoView({block:"nearest"});
-    if (stream) return;
-    stream = new EventSource("/api/uploads/events");
-    stream.onmessage = async event => {
-      if (Number(event.data) === state?.version) return;
-      try { applySnapshot(await request("/api/reports")); }
-      catch (error) { warn(error.message); }
-    };
-    stream.onerror = () => warn("Live updates disconnected. Reconnecting…");
-    stream.onopen = () => {
-      if ($("queue-error").textContent.startsWith("Live updates")) warn();
-    };
+    if (focusId) {
+      const job = $("job-" + focusId);
+      if (job) job.scrollIntoView({block:"start"});
+      else warn("This event needs three verified photos and a matching MP4 before it can appear here.");
+    }
   } catch (error) { warn(error.message); }
 }
 

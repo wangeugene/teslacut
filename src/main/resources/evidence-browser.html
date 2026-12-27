@@ -60,10 +60,25 @@
     }
     .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .row .chevron { color: #8e8e93; margin-left: 6px; }
-    .row[aria-selected="true"] { background: var(--selected); color: #fff; }
+    .row[aria-selected="true"], .event-line:has(.row[aria-pressed="true"]) { background: var(--selected); color: #fff; }
     .row[aria-selected="true"] .chevron { color: #fff; }
-    #event-column { width: 256px; display: flex; flex-direction: column; }
+    #event-column { width: 408px; display: flex; flex-direction: column; --uploads: 152px; }
     #events { overflow-y: auto; flex: 1; }
+    .event-line { display: grid; grid-template-columns: minmax(0, 1fr) var(--uploads); }
+    .event-head { border-bottom: 1px solid var(--line); }
+    .event-uploads {
+      display: grid; grid-template-columns: 1fr 1fr 1.18fr; align-items: center;
+      padding-right: 6px; border-left: 1px solid #8882; text-align: center;
+      color: #686c74; font-size: 12px; font-variant-numeric: tabular-nums;
+    }
+    .event-head .event-uploads { font-size: 11px; font-weight: 600; line-height: 1.25; }
+    .event-head .event-uploads strong { grid-column: 1 / -1; color: var(--text); font-size: 12px; align-self: end; }
+    .event-uploads .complete { color: var(--green); font-weight: 600; }
+    .event-uploads .link { font-weight: 500; min-height: 26px; }
+    .event-uploads .link:disabled { color: #91959b; text-decoration: none; }
+    .event-line:has(.row[aria-pressed="true"]) .event-uploads { border-color: #fff4; }
+    .event-line:has(.row[aria-pressed="true"]) .event-uploads :is(span,button) { color: white; }
+    .event-line:has(.row[aria-pressed="true"]) .event-uploads button:disabled { opacity: .65; }
     #filters { display: flex; gap: 2px; padding: 3px; background: #e9e9eb; border-radius: 7px; margin: 8px; }
     #filters button {
       border: 0; border-radius: 5px; flex: 1; font: inherit; font-size: 12px;
@@ -75,7 +90,7 @@
     [data-status="draft"] { color: #925609; background: #fff0d8; }
     [data-status="ready"] { color: var(--green); background: #dff4e7; }
     [data-status="error"], [data-status="damaged"] { color: #b1211b; background: #ffe7e6; }
-    .row[aria-selected="true"] [data-status="unselected"] { color: #fff; }
+    .row[aria-pressed="true"] [data-status="unselected"] { color: #fff; }
     #no-results { padding: 8px 12px; color: var(--muted); }
     #preview { flex: 1; min-width: 0; overflow: auto; padding: 16px 20px 28px; }
     #preview h1 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
@@ -117,11 +132,19 @@
     .photo.tagged .frame { border-color: var(--green); background: #eefaf2; }
     .photo.tagged .frame[aria-pressed="true"] { outline: 2px solid var(--selected); outline-offset: 1px; }
     .frame .unavailable { display: grid; place-items: center; height: 96px; color: #b1211b; }
-    @media (max-width: 840px) {
+    @media (max-width: 940px) {
       #columns { flex-wrap: wrap; }
-      #buckets { width: calc(100% - 256px); height: 25%; }
+      #buckets { width: calc(100% - 408px); height: 25%; }
       #event-column { height: 25%; }
       #preview { flex-basis: 100%; height: 75%; border-top: 1px solid var(--line); padding: 12px; }
+    }
+    @media (max-width: 540px) {
+      #columns { flex-direction: column; flex-wrap: nowrap; }
+      #buckets { display: flex; width: 100%; height: auto; }
+      #buckets .row { width: auto; flex: none; }
+      #event-column { width: 100%; height: 29%; min-height: 85px; --uploads: 132px; }
+      #events .row { font-size: 12px; padding-left: 6px; }
+      #preview { flex: 1; min-height: 0; }
     }
     #empty { color: var(--muted); padding: 24px; }
     footer {
@@ -179,12 +202,18 @@
     <div id="columns">
       <div id="buckets" class="column" role="listbox" aria-label="Parent folders"></div>
       <div id="event-column" class="column">
-        <div id="filters" role="group" aria-label="Filter reports">
-          <button data-filter="all" aria-pressed="true">All</button>
-          <button data-filter="draft" aria-pressed="false">Drafts</button>
-          <button data-filter="ready" aria-pressed="false">Ready</button>
+        <div class="event-line event-head">
+          <div id="filters" role="group" aria-label="Filter reports">
+            <button data-filter="all" aria-pressed="true">All</button>
+            <button data-filter="draft" aria-pressed="false">Drafts</button>
+            <button data-filter="ready" aria-pressed="false">Ready</button>
+          </div>
+          <div class="event-uploads">
+            <strong>Uploaded</strong>
+            <span>JPEG</span><span>MP4</span><span>Details</span>
+          </div>
         </div>
-        <div id="events" role="listbox" aria-label="Event folders"></div>
+        <div id="events" role="group" aria-label="Event folders"></div>
       </div>
       <div id="preview"></div>
     </div>
@@ -203,6 +232,28 @@
     let activeColumn = "buckets";
     let previewToken = 0;
     let filter = "all";
+    let uploadsByEvent = null;
+
+    function updateUploadCounts(reports) {
+      uploadsByEvent = new Map(reports.map(report => [report.id, report.files]));
+      for (const cell of eventsEl.querySelectorAll(".event-uploads")) {
+        showUploadCounts(cell);
+      }
+    }
+
+    function showUploadCounts(cell) {
+      const files = uploadsByEvent?.get(cell.dataset.id);
+      const [jpeg, clip, view] = cell.children;
+      const count = files?.slice(0, 3).filter(file => file.status === "uploaded").length ?? 0;
+      const video = files?.[3]?.status === "uploaded" ? 1 : 0;
+      jpeg.textContent = uploadsByEvent ? count + "/3" : "—";
+      clip.textContent = uploadsByEvent ? video + "/1" : "—";
+      jpeg.classList.toggle("complete", count === 3);
+      clip.classList.toggle("complete", video === 1);
+      view.disabled = !uploadsByEvent || (!files && cell.dataset.ready !== "true");
+      cell.title = !uploadsByEvent ? "Upload Manager unavailable" :
+        count + " of 3 JPEGs and " + video + " of 1 MP4 uploaded";
+    }
 
     function visibleEvents() {
       const events = currentBucket()?.events || [];
@@ -316,9 +367,24 @@
       })));
       const events = visibleEvents();
       eventsEl.replaceChildren(...events.map((event) => {
+        const line = document.createElement("div");
+        line.className = "event-line";
         const button = row(event.name, event.name === eventName, false, () => selectEvent(event.name));
         button.append(progress(event.report));
-        return button;
+        const cell = document.createElement("div");
+        cell.className = "event-uploads";
+        cell.dataset.id = event.id;
+        cell.dataset.ready = String(event.report.status === "ready");
+        const view = document.createElement("button");
+        view.type = "button";
+        view.className = "link";
+        view.textContent = "View";
+        view.setAttribute("aria-label", "View " + event.name + " in Upload Manager");
+        view.onclick = () => openManager(event.id);
+        cell.append(document.createElement("span"), document.createElement("span"), view);
+        showUploadCounts(cell);
+        line.append(button, cell);
+        return line;
       }));
       if (!events.length && currentBucket()) {
         const empty = document.createElement("div");
@@ -333,8 +399,8 @@
       const button = document.createElement("button");
       button.type = "button";
       button.className = "row";
-      button.setAttribute("role", "option");
-      button.setAttribute("aria-selected", selected ? "true" : "false");
+      if (chevron) button.setAttribute("role", "option");
+      button.setAttribute(chevron ? "aria-selected" : "aria-pressed", String(selected));
       button.dataset.name = name;
       const label = document.createElement("span");
       label.className = "name";
@@ -589,7 +655,8 @@
     function render() {
       renderColumns();
       renderPreview();
-      const selected = (activeColumn === "events" ? eventsEl : bucketsEl).querySelector('[aria-selected="true"]');
+      const selected = activeColumn === "events" ? eventsEl.querySelector('.row[aria-pressed="true"]')
+        : bucketsEl.querySelector('[aria-selected="true"]');
       if (selected) selected.scrollIntoView({ block: "nearest" });
     }
 
@@ -597,7 +664,7 @@
       if (document.getElementById("columns").hidden || event.metaKey || event.ctrlKey || event.altKey || event.target.matches("video")) return;
       const column = activeColumn === "events" ? eventsEl : bucketsEl;
       const rows = [...column.querySelectorAll(".row")];
-      const index = rows.findIndex((row) => row.getAttribute("aria-selected") === "true");
+      const index = rows.findIndex(row => row.matches('[aria-selected="true"], [aria-pressed="true"]'));
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         if (!rows.length) return;
         event.preventDefault();
