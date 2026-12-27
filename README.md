@@ -79,6 +79,35 @@ java -jar target/teslacam-evidence-1.0.0.jar browse ./teslacam-evidence
 
 That opens `http://127.0.0.1:4173/`. The page is plain HTML, CSS, and JavaScript served by the same jar. Under the screenshots, the timestamp that matches the `event.json` time is shown in red. If that exact second was not captured, the nearest screenshot's timestamp is red instead.
 
+## Select report photos
+
+In the browser, use the checkbox on each screenshot to save it to the event's local draft. Clicking the image still seeks the video. Green borders mark your selections and the numbers follow recording time. Uncheck one to replace it. Every change saves automatically.
+
+Use **Drafts** to find partial selections and drafts needing attention. **Ready** shows events with exactly three verified copies. Nothing is sent to an external service.
+
+The app stores exact JPEG copies and their source metadata under the event's `report/` directory. A fresh export leaves that directory intact. Reload the browser after an export to see the new frames. If a selected photo is no longer in the export, it appears separately. **Unchecking it deletes its saved copy**, which may be the only one left. Removing the last selection clears the draft.
+
+The browser checks saved copies against their SHA-256 hashes. If any are missing or damaged, restore them from the matching export or remove them and choose replacements. An unreadable draft stays on disk for recovery.
+
+### Local report API
+
+The browser serves these endpoints on the loopback address while it is running.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/catalog` | Each event includes its `id`, relative `path`, and `report` summary with `status` and `count`. |
+| `GET /api/events/{id}/report` | Returns `summary`, `draft` (null until the first save), and `invalid` (hashes of missing or damaged copies). |
+| `PUT /api/events/{id}/report` | Replaces the selection and returns the updated report. |
+| `GET /api/reports?status=ready` | Returns a `reports` array with `eventId`, `path`, and `draft` for each verified selection of three. |
+
+Send JSON with `Content-Type: application/json`. Use up to three distinct SHA-256 values from the event's `manifest.json` screenshots or the existing draft. An empty array clears the selection. Include the previous `draft.updatedAt` as `revision` (an empty string for a new draft) to detect concurrent changes.
+
+```json
+{"photos":["<sha256 of the selected photo>"],"revision":""}
+```
+
+If the revision is stale or a photo fails verification, the server responds with HTTP 409. Reload the report before retrying. Read saved JPEGs at `/media/{path}/report/{sha256}.jpg`, encoding each path segment separately.
+
 ## Output
 
 ```text
@@ -90,6 +119,9 @@ teslacam-evidence/
       ...
       frame-15.jpg
       manifest.json
+      report/                 (after the first selection)
+        draft.json
+        <sha256>.jpg
 ```
 
 A new export first removes previously generated clips and JPEGs from the output folder. An event folder that contains only those files and its `manifest.json` is removed. Files that are not generated exports are left in place.

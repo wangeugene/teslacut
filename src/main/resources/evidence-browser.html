@@ -4,10 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TeslaCam Evidence</title>
+  <link rel="icon" href="data:,">
   <style>
     :root {
       color-scheme: light;
-      --column: 240px;
+      --column: 178px;
+      --green: #117848;
       --line: #d6d6d6;
       --chrome: #f5f5f5;
       --row: #e8e8e8;
@@ -60,25 +62,67 @@
     .row .chevron { color: #8e8e93; margin-left: 6px; }
     .row[aria-selected="true"] { background: var(--selected); color: #fff; }
     .row[aria-selected="true"] .chevron { color: #fff; }
+    #event-column { width: 256px; display: flex; flex-direction: column; }
+    #events { overflow-y: auto; flex: 1; }
+    #filters { display: flex; gap: 2px; padding: 3px; background: #e9e9eb; border-radius: 7px; margin: 8px; }
+    #filters button {
+      border: 0; border-radius: 5px; flex: 1; font: inherit; font-size: 12px;
+      padding: 4px; background: transparent; color: inherit; cursor: pointer;
+    }
+    #filters button[aria-pressed="true"] { background: white; box-shadow: 0 1px 3px #0002; font-weight: 600; }
+    #events .row { height: 30px; font-variant-numeric: tabular-nums; }
+    .progress { font-size: 11px; color: var(--muted); padding: 2px 6px; border-radius: 5px; margin-left: 4px; }
+    [data-status="draft"] { color: #925609; background: #fff0d8; }
+    [data-status="ready"] { color: var(--green); background: #dff4e7; }
+    [data-status="error"], [data-status="damaged"] { color: #b1211b; background: #ffe7e6; }
+    .row[aria-selected="true"] [data-status="unselected"] { color: #fff; }
+    #no-results { padding: 8px 12px; color: var(--muted); }
     #preview { flex: 1; min-width: 0; overflow: auto; padding: 16px 20px 28px; }
     #preview h1 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
     #meta { margin: 0 0 12px; color: var(--muted); }
     video { display: block; width: min(100%, 960px); max-height: 52vh; background: #000; border-radius: 6px; }
-    #frames { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+    #report-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0 10px; }
+    #report-tools .progress { font-size: 12px; margin: 0; font-weight: 600; }
+    #report-message, #preserved p { font-size: 12px; color: var(--muted); }
+    #report-message.error { color: #b1211b; }
+    #preserved { margin-bottom: 14px; padding: 1px 12px 10px; background: var(--chrome); border-radius: 8px; }
+    .gallery { display: flex; flex-wrap: wrap; gap: 10px; }
+    .photo { position: relative; width: 148px; }
+    .photo input {
+      position: absolute; top: 8px; right: 8px; width: 20px; height: 20px;
+      cursor: pointer; accent-color: var(--green); margin: 0; box-shadow: 0 1px 4px #0004;
+    }
+    .photo input:disabled { cursor: default; }
+    .photo .order {
+      position: absolute; left: 8px; top: 70px; background: var(--green); color: white;
+      border-radius: 5px; font-size: 12px; font-weight: 600; padding: 2px 7px; pointer-events: none;
+    }
     .frame {
-      width: 148px;
+      display: block;
+      width: 100%;
+      text-align: center;
+      text-decoration: none;
       padding: 0;
       border: 2px solid transparent;
       border-radius: 6px;
       background: #fff;
       font: inherit;
       color: inherit;
-      cursor: default;
+      cursor: pointer;
     }
     .frame img { display: block; width: 100%; height: 96px; object-fit: cover; border-radius: 4px; background: var(--row); }
     .frame span { display: block; padding: 4px 2px 2px; color: var(--muted); font-size: 11px; }
     .frame.event-match span { color: #d70015; font-weight: 600; }
     .frame[aria-pressed="true"] { border-color: var(--selected); }
+    .photo.tagged .frame { border-color: var(--green); background: #eefaf2; }
+    .photo.tagged .frame[aria-pressed="true"] { outline: 2px solid var(--selected); outline-offset: 1px; }
+    .frame .unavailable { display: grid; place-items: center; height: 96px; color: #b1211b; }
+    @media (max-width: 840px) {
+      #columns { flex-wrap: wrap; }
+      #buckets { width: calc(100% - 256px); height: 25%; }
+      #event-column { height: 25%; }
+      #preview { flex-basis: 100%; height: 75%; border-top: 1px solid var(--line); padding: 12px; }
+    }
     #empty { color: var(--muted); padding: 24px; }
     footer {
       height: 24px;
@@ -98,7 +142,14 @@
     </header>
     <div id="columns">
       <div id="buckets" class="column" role="listbox" aria-label="Parent folders"></div>
-      <div id="events" class="column" role="listbox" aria-label="Event folders"></div>
+      <div id="event-column" class="column">
+        <div id="filters" role="group" aria-label="Filter reports">
+          <button data-filter="all" aria-pressed="true">All</button>
+          <button data-filter="draft" aria-pressed="false">Drafts</button>
+          <button data-filter="ready" aria-pressed="false">Ready</button>
+        </div>
+        <div id="events" role="listbox" aria-label="Event folders"></div>
+      </div>
       <div id="preview"></div>
     </div>
     <footer id="status"></footer>
@@ -115,6 +166,34 @@
     let eventName = null;
     let activeColumn = "buckets";
     let previewToken = 0;
+    let filter = "all";
+
+    function visibleEvents() {
+      const events = currentBucket()?.events || [];
+      if (filter === "all") return events;
+      return events.filter(({report}) => filter === "ready"
+        ? report.status === "ready"
+        : ["draft", "damaged", "error"].includes(report.status));
+    }
+
+    for (const button of document.querySelectorAll("#filters button")) {
+      button.addEventListener("click", () => {
+        filter = button.dataset.filter;
+        for (const other of document.querySelectorAll("#filters button")) {
+          other.setAttribute("aria-pressed", String(other === button));
+        }
+        if (bucketName) selectBucket(bucketName, eventName);
+      });
+    }
+
+    function progress(summary) {
+      const badge = document.createElement("span");
+      badge.className = "progress";
+      badge.dataset.status = summary.status;
+      const label = {unselected: "", draft: "Draft ", ready: "Ready ", damaged: "Check "};
+      badge.textContent = summary.status === "error" ? "Unreadable" : label[summary.status] + summary.count + "/3";
+      return badge;
+    }
 
     function mediaUrl(relative) {
       return "/media/" + relative.split("/").map(encodeURIComponent).join("/");
@@ -133,7 +212,7 @@
     }
 
     function screenshotMatchingEvent(manifest) {
-      const shots = manifest && manifest.screenshots ? manifest.screenshots : [];
+      const shots = Array.isArray(manifest?.screenshots) ? manifest.screenshots.filter(Boolean) : [];
       const target = secondText(manifest && manifest.eventTimestamp);
       if (!target || !shots.length) return null;
       const exact = shots.find((shot) => secondText(shot.overlayText) === target || secondText(shot.recordingTime) === target);
@@ -166,8 +245,7 @@
 
     function selectBucket(name, nextEvent) {
       bucketName = name;
-      const bucket = currentBucket();
-      const events = bucket ? bucket.events : [];
+      const events = visibleEvents();
       eventName = events.some((event) => event.name === nextEvent) ? nextEvent : (events[0] ? events[0].name : null);
       writeHash();
       render();
@@ -200,11 +278,19 @@
         activeColumn = "buckets";
         selectBucket(bucket.name, eventName);
       })));
-      const bucket = currentBucket();
-      const events = bucket ? bucket.events : [];
-      eventsEl.replaceChildren(...events.map((event) => row(event.name, event.name === eventName, false, () => selectEvent(event.name))));
-      const count = bucket ? bucket.events.length : 0;
-      statusEl.textContent = bucket ? count + (count === 1 ? " event" : " events") : "";
+      const events = visibleEvents();
+      eventsEl.replaceChildren(...events.map((event) => {
+        const button = row(event.name, event.name === eventName, false, () => selectEvent(event.name));
+        button.append(progress(event.report));
+        return button;
+      }));
+      if (!events.length && currentBucket()) {
+        const empty = document.createElement("div");
+        empty.id = "no-results";
+        empty.textContent = "No matching events in this folder.";
+        eventsEl.append(empty);
+      }
+      statusEl.textContent = events.length + (events.length === 1 ? " event" : " events");
     }
 
     function row(name, selected, chevron, onClick) {
@@ -228,6 +314,12 @@
       return button;
     }
 
+    async function requestReport(event, options) {
+      const response = await fetch("/api/events/" + event.id + "/report", options);
+      if (!response.ok) throw new Error(await response.text());
+      return response.json();
+    }
+
     async function renderPreview() {
       const token = ++previewToken;
       const bucket = currentBucket();
@@ -249,19 +341,23 @@
       meta.textContent = bucket.name;
       previewEl.append(title, meta);
 
-      let manifest = null;
-      if (event.clip || event.frames.length) {
-        try {
-          const response = await fetch(mediaUrl(bucket.name + "/" + event.name + "/manifest.json"));
-          if (response.ok) manifest = await response.json();
-        } catch (error) {
-          manifest = null;
-        }
-      }
+      const manifestRequest = event.clip || event.frames.length
+        ? fetch(mediaUrl(event.path + "/manifest.json"))
+            .then(response => response.ok ? response.json() : null).catch(() => null)
+        : null;
+      // A quick switch back to this event must see the result of its last save.
+      if (event.saving) await event.saving;
       if (token !== previewToken) return;
+      let loadError = "";
+      const [manifest, report] = await Promise.all([manifestRequest,
+        requestReport(event).catch(error => { loadError = error.message; return null; })]);
+      if (token !== previewToken) return;
+      event.report = report?.summary || {status: "error", count: 0};
+      renderColumns();
 
-      if (manifest) {
-        const bits = [manifest.eventTimestamp, manifest.reason, manifest.city].filter(Boolean);
+      const metadata = manifest || report?.draft;
+      if (metadata) {
+        const bits = [metadata.eventTimestamp, metadata.reason, metadata.city].filter(Boolean);
         if (bits.length) meta.textContent = bucket.name + " · " + bits.join(" · ");
       }
 
@@ -273,11 +369,140 @@
         previewEl.append(video);
       }
 
+      renderPhotos(event, manifest, report, loadError, token);
+    }
+
+    function renderPhotos(event, manifest, report, loadError, token) {
+      const tools = document.createElement("div");
+      tools.id = "report-tools";
+      const heading = document.createElement("strong");
+      heading.textContent = "Report photos";
+      const message = document.createElement("span");
+      message.id = "report-message";
+      message.setAttribute("role", "status");
+      const preserved = document.createElement("div");
+      preserved.id = "preserved";
       const frames = document.createElement("div");
       frames.id = "frames";
-      const shots = manifest && manifest.screenshots ? manifest.screenshots : [];
-      const byFile = new Map(shots.map((shot) => [shot.file, shot]));
+      frames.className = "gallery";
+      previewEl.append(tools, preserved, frames);
+
+      const shots = Array.isArray(manifest?.screenshots) ? manifest.screenshots.filter(Boolean) : [];
+      const byFile = new Map(shots.map(shot => [shot.file, shot]));
       const eventFrame = screenshotMatchingEvent(manifest);
+      const available = new Set();
+      const selected = () => report?.draft?.photos || [];
+
+      function card(content, hash, label) {
+        const wrapper = document.createElement("div");
+        wrapper.className = "photo";
+        const order = document.createElement("span");
+        order.className = "order";
+        order.hidden = true;
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.dataset.hash = hash || "";
+        checkbox.setAttribute("aria-label", "Report photo " + label);
+        checkbox.addEventListener("change", () => {
+          const hashes = selected().map(photo => photo.sha256);
+          save(checkbox.checked ? [...hashes, hash] : hashes.filter(item => item !== hash));
+        });
+        wrapper.append(content, checkbox, order);
+        return wrapper;
+      }
+
+      function showPreserved() {
+        const archived = selected().filter(photo => !available.has(photo.sha256));
+        preserved.hidden = !archived.length;
+        preserved.replaceChildren();
+        if (!archived.length) return;
+        const note = document.createElement("p");
+        note.textContent = "Saved photos from an earlier export. Unchecking a photo removes its saved copy.";
+        const gallery = document.createElement("div");
+        gallery.className = "gallery";
+        for (const photo of archived) {
+          const caption = document.createElement("span");
+          caption.textContent = secondText(photo.recordingTime) || photo.file;
+          const link = document.createElement("a");
+          link.className = "frame";
+          if (report.invalid.includes(photo.sha256)) {
+            const warning = document.createElement("span");
+            warning.className = "unavailable";
+            warning.textContent = "Copy unavailable";
+            link.append(warning);
+          } else {
+            const image = document.createElement("img");
+            image.alt = caption.textContent;
+            link.href = image.src = mediaUrl(event.path + "/report/" + photo.sha256 + ".jpg");
+            link.target = "_blank";
+            link.rel = "noopener";
+            link.append(image);
+          }
+          link.append(caption);
+          gallery.append(card(link, photo.sha256, caption.textContent));
+        }
+        preserved.append(note, gallery);
+      }
+
+      function update(error = "") {
+        const hashes = selected().map(photo => photo.sha256);
+        const invalid = report?.invalid || [];
+        tools.replaceChildren(heading, progress(event.report), message);
+        message.classList.toggle("error", Boolean(error || invalid.length));
+        if (event.saving) message.textContent = "Saving…";
+        else if (invalid.length) {
+          message.textContent = error || "Saved copies missing or damaged. This draft is not ready.";
+          const remove = document.createElement("button");
+          remove.textContent = "Remove damaged photos";
+          remove.onclick = () => save(hashes.filter(hash => !invalid.includes(hash)));
+          tools.append(remove);
+          if (invalid.every(hash => available.has(hash))) {
+            const repair = document.createElement("button");
+            repair.textContent = "Restore from export";
+            repair.onclick = () => save(hashes);
+            tools.append(repair);
+          }
+        } else if (error) message.textContent = error;
+        else if (hashes.length === 3) message.textContent = "Saved locally. Uncheck a photo to replace it.";
+        else if (!available.size) message.textContent = "No exported photos with manifest data available.";
+        else if (hashes.length) message.textContent = "Draft saved locally.";
+        else message.textContent = "Check up to three photos. Each selection saves locally. Click an image to seek.";
+        for (const input of previewEl.querySelectorAll(".photo input")) {
+          const hash = input.dataset.hash;
+          const index = hashes.indexOf(hash);
+          if (!event.saving) input.checked = index !== -1;
+          input.disabled = !hash || !report || Boolean(event.saving) || (!input.checked && hashes.length >= 3);
+          const wrapper = input.closest(".photo");
+          wrapper.classList.toggle("tagged", input.checked);
+          const order = wrapper.querySelector(".order");
+          order.hidden = index === -1;
+          order.textContent = index === -1 ? "" : String(index + 1);
+        }
+      }
+
+      async function save(photos) {
+        if (event.saving || !report) return;
+        const revision = report.draft?.updatedAt || "";
+        event.saving = requestReport(event, {
+          method: "PUT", keepalive: true, headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({photos, revision})
+        }).then(result => {
+          report = result;
+          event.report = result.summary;
+          event.saveError = "";
+        }).catch(error => {
+          event.saveError = "Could not save. " + error.message;
+        }).finally(() => {
+          event.saving = null;
+          renderColumns();
+        });
+        update();
+        await event.saving;
+        if (token !== previewToken) return;
+        showPreserved();
+        update(event.saveError);
+      }
+
       for (const frame of event.frames) {
         const file = frame.split("/").pop();
         const shot = byFile.get(file);
@@ -309,9 +534,13 @@
             video.focus();
           }
         });
-        frames.append(button);
+        const hash = /^[a-f0-9]{64}$/.test(shot?.sha256) ? shot.sha256 : null;
+        if (hash) available.add(hash);
+        frames.append(card(button, hash, caption.textContent));
       }
-      previewEl.append(frames);
+      showPreserved();
+      update(loadError || event.saveError);
+      event.saveError = "";
     }
 
     function render() {
@@ -322,7 +551,7 @@
     }
 
     document.addEventListener("keydown", (event) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.target.matches("video")) return;
       const column = activeColumn === "events" ? eventsEl : bucketsEl;
       const rows = [...column.querySelectorAll(".row")];
       const index = rows.findIndex((row) => row.getAttribute("aria-selected") === "true");

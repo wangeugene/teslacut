@@ -1,5 +1,6 @@
 package dev.teslacam.evidence;
 
+import com.google.gson.JsonParseException;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.awt.Desktop;
@@ -8,9 +9,13 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * Serves a Finder-style column browser for an evidence folder. The first column is the parent
@@ -18,6 +23,10 @@ import java.util.Locale;
  * event's clip and screenshots.
  */
 final class EvidenceBrowser {
+  private static final Pattern REPORT_ROUTE = Pattern.compile("/api/events/([A-Za-z0-9_-]+)/report");
+  private static final int MAX_SELECTION_BYTES = 4096;
+  private record ReadyReport(String eventId, String path, ReportStore.Draft draft) {}
+
   private final Path root;
   private final HttpServer server;
   private final byte[] page;
@@ -123,14 +132,32 @@ final class EvidenceBrowser {
 
   private void handle(HttpExchange exchange) throws IOException {
     try {
+      String host = exchange.getRequestHeaders().getFirst("Host");
+      String suffix = port() == 80 ? "" : ":" + port();
+      if (!("127.0.0.1" + suffix).equals(host) && !("localhost" + suffix).equalsIgnoreCase(host)) {
+        sendText(exchange, 403, "Local access only.");
+        return;
+      }
       String path = exchange.getRequestURI().getPath();
       if ("GET".equals(exchange.getRequestMethod()) && ("/".equals(path) || "/index.html".equals(path))) {
         sendBytes(exchange, 200, "text/html; charset=utf-8", page, null);
         return;
       }
       if ("GET".equals(exchange.getRequestMethod()) && "/api/catalog".equals(path)) {
-        byte[] json = EvidenceCatalog.toJson(EvidenceCatalog.scan(root)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        sendBytes(exchange, 200, "application/json; charset=utf-8", json, "no-store");
+        sendJson(exchange, Map.of("buckets", EvidenceCatalog.scan(root)));
+        return;
+      }
+      if ("GET".equals(exchange.getRequestMethod()) && "/api/reports".equals(path)) {
+        if (!"status=ready".equals(exchange.getRequestURI().getQuery())) {
+          sendText(exchange, 400, "Use /api/reports?status=ready");
+          return;
+        }
+        sendReadyReports(exchange);
+        return;
+      }
+      var route = REPORT_ROUTE.matcher(path);
+      if (route.matches()) {
+        handleReport(exchange, route.group(1));
         return;
       }
       if ("GET".equals(exchange.getRequestMethod()) && path.startsWith("/media/")) {
@@ -138,9 +165,70 @@ final class EvidenceBrowser {
         return;
       }
       sendText(exchange, 404, "Not found");
+    } catch (ReportStore.Conflict e) {
+      sendText(exchange, 409, e.getMessage());
+    } catch (JsonParseException | IllegalArgumentException e) {
+      sendText(exchange, 400, "Expected JSON with up to three distinct photo hashes.");
     } catch (IOException e) {
-      sendText(exchange, 404, e.getMessage() == null ? "Not found" : e.getMessage());
+      System.err.println("Evidence browser: " + e.getMessage());
+      sendText(exchange, 500, "Could not access the evidence files. Check disk space and permissions.");
     }
+  }
+
+  private void sendReadyReports(HttpExchange exchange) throws IOException {
+    var ready = new ArrayList<ReadyReport>();
+    for (Path directory : EvidenceCatalog.eventDirectories(root)) {
+      if (!ReportStore.hasDraft(directory)) continue;
+      try {
+        var report = new ReportStore(directory).read();
+        if ("ready".equals(report.summary().status())) {
+          ready.add(new ReadyReport(EvidenceCatalog.eventId(root, directory),
+              EvidenceCatalog.relative(root, directory), report.draft()));
+        }
+      } catch (IOException e) {
+        System.err.println("Skipping unreadable report in " + directory + ": " + e.getMessage());
+      }
+    }
+    sendJson(exchange, Map.of("reports", ready));
+  }
+
+  private void handleReport(HttpExchange exchange, String id) throws IOException {
+    Path event = EvidenceCatalog.eventDirectories(root).stream()
+        .filter(path -> EvidenceCatalog.eventId(root, path).equals(id)).findFirst().orElse(null);
+    if (event == null) {
+      sendText(exchange, 404, "Event not found. Reload the catalog.");
+      return;
+    }
+    ReportStore store = new ReportStore(event);
+    switch (exchange.getRequestMethod()) {
+      case "GET" -> sendJson(exchange, store.read());
+      case "PUT" -> {
+        var headers = exchange.getRequestHeaders();
+        String origin = headers.getFirst("Origin");
+        if (origin != null && !origin.equals("http://" + headers.getFirst("Host"))) {
+          sendText(exchange, 403, "Cross-origin writes are disabled.");
+          return;
+        }
+        String type = headers.getFirst("Content-Type");
+        if (type == null || !"application/json".equalsIgnoreCase(type.split(";", 2)[0].trim())) {
+          sendText(exchange, 415, "Expected application/json.");
+          return;
+        }
+        byte[] bytes = exchange.getRequestBody().readNBytes(MAX_SELECTION_BYTES + 1);
+        if (bytes.length > MAX_SELECTION_BYTES) {
+          sendText(exchange, 413, "Photo selection too large.");
+          return;
+        }
+        var selection = ReportStore.JSON.fromJson(new String(bytes, StandardCharsets.UTF_8), ReportStore.Selection.class);
+        sendJson(exchange, store.save(selection));
+      }
+      default -> sendText(exchange, 405, "Use GET or PUT.");
+    }
+  }
+
+  private static void sendJson(HttpExchange exchange, Object value) throws IOException {
+    byte[] json = ReportStore.JSON.toJson(value).getBytes(StandardCharsets.UTF_8);
+    sendBytes(exchange, 200, "application/json; charset=utf-8", json, "no-store");
   }
 
   private void sendMedia(HttpExchange exchange, String relative) throws IOException {
@@ -153,6 +241,7 @@ final class EvidenceBrowser {
     }
     long size = Files.size(file);
     String type = contentType(file);
+    exchange.getResponseHeaders().set("Cache-Control", "no-store");
     String range = exchange.getRequestHeaders().getFirst("Range");
     exchange.getResponseHeaders().set("Accept-Ranges", "bytes");
     exchange.getResponseHeaders().set("Content-Type", type);

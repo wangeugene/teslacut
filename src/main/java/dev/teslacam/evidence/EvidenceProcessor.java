@@ -3,16 +3,17 @@ package dev.teslacam.evidence;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
-import java.util.stream.Stream;
 
 final class EvidenceProcessor {
   static final String CLIP_FILENAME = "event-front.mp4";
@@ -45,19 +46,28 @@ final class EvidenceProcessor {
     if (!Files.isDirectory(outputRoot)) {
       return 0;
     }
-    int removed = 0;
-    List<Path> directories;
-    try (Stream<Path> walk = Files.walk(outputRoot)) {
-      directories =
-          walk.filter(Files::isDirectory)
-              .sorted(Comparator.comparingInt(Path::getNameCount).reversed())
-              .toList();
+    class Cleanup extends SimpleFileVisitor<Path> {
+      int removed;
+
+      @Override
+      public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
+        if (!directory.equals(outputRoot) && directory.getFileName().toString().equals(ReportStore.DIRECTORY)) {
+          return FileVisitResult.SKIP_SUBTREE;
+        }
+        return FileVisitResult.CONTINUE;
+      }
+
+      @Override
+      public FileVisitResult postVisitDirectory(Path directory, IOException failure) throws IOException {
+        if (failure != null) throw failure;
+        removed += clearGeneratedFiles(directory);
+        if (!directory.equals(outputRoot) && isEmptyDirectory(directory)) Files.deleteIfExists(directory);
+        return FileVisitResult.CONTINUE;
+      }
     }
-    for (Path directory : directories) {
-      removed += clearGeneratedFiles(directory);
-    }
-    removeEmptyDirectories(outputRoot);
-    return removed;
+    Cleanup cleanup = new Cleanup();
+    Files.walkFileTree(outputRoot, cleanup);
+    return cleanup.removed;
   }
 
   EventResult process(TeslaCamScanner.EventFolder event) {
@@ -119,22 +129,6 @@ final class EvidenceProcessor {
       }
     }
     return removed;
-  }
-
-  private static void removeEmptyDirectories(Path outputRoot) throws IOException {
-    List<Path> directories;
-    try (Stream<Path> walk = Files.walk(outputRoot)) {
-      directories =
-          walk.filter(Files::isDirectory)
-              .filter(path -> !path.equals(outputRoot))
-              .sorted(Comparator.comparingInt(Path::getNameCount).reversed())
-              .toList();
-    }
-    for (Path directory : directories) {
-      if (isEmptyDirectory(directory)) {
-        Files.deleteIfExists(directory);
-      }
-    }
   }
 
   private static boolean isEmptyDirectory(Path directory) throws IOException {
@@ -243,10 +237,14 @@ final class EvidenceProcessor {
     return "\"" + escaped + "\"";
   }
 
-  private static String sha256(Path path) throws IOException {
+  static String sha256(Path path) throws IOException {
     try {
       MessageDigest digest = MessageDigest.getInstance("SHA-256");
-      digest.update(Files.readAllBytes(path));
+      try (var input = Files.newInputStream(path)) {
+        byte[] buffer = new byte[65536];
+        int n;
+        while ((n = input.read(buffer)) != -1) digest.update(buffer, 0, n);
+      }
       return HexFormat.of().formatHex(digest.digest());
     } catch (NoSuchAlgorithmException e) {
       throw new IOException("SHA-256 is unavailable", e);
