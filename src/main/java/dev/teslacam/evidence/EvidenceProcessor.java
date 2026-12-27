@@ -181,6 +181,9 @@ final class EvidenceProcessor {
     json.append("  \"eventTimestamp\": ").append(quote(metadata.timestamp().toString())).append(",\n");
     json.append("  \"reason\": ").append(quote(metadata.reason())).append(",\n");
     json.append("  \"city\": ").append(quote(metadata.city())).append(",\n");
+    json.append("  \"street\": ").append(quote(metadata.street())).append(",\n");
+    json.append("  \"est_lat\": ").append(quote(metadata.latitude())).append(",\n");
+    json.append("  \"est_lon\": ").append(quote(metadata.longitude())).append(",\n");
     json.append("  \"windowStart\": ").append(quote(window.actualStart().toString())).append(",\n");
     json.append("  \"windowEnd\": ").append(quote(window.actualEnd().toString())).append(",\n");
     json.append("  \"clipSeconds\": ").append(clipSeconds).append(",\n");
@@ -233,8 +236,7 @@ final class EvidenceProcessor {
   }
 
   private static String quote(String value) {
-    String escaped = value == null ? "" : value.replace("\\", "\\\\").replace("\"", "\\\"");
-    return "\"" + escaped + "\"";
+    return ReportStore.JSON.toJson(value == null ? "" : value);
   }
 
   static String sha256(Path path) throws IOException {

@@ -30,17 +30,24 @@ final class EvidenceBrowser {
   private final Path root;
   private final HttpServer server;
   private final byte[] page;
+  private final UploadManager manager;
+  private final UploadApi uploads;
+  private final java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
 
-  private EvidenceBrowser(Path root, HttpServer server, byte[] page) {
+  private EvidenceBrowser(Path root, HttpServer server, byte[] page, UploadManager manager) {
     this.root = root;
     this.server = server;
     this.page = page;
+    this.manager = manager;
+    this.uploads = new UploadApi(manager);
   }
 
   static int run(String[] args) {
     Path folder = null;
     int port = 4173;
     boolean open = true;
+    boolean mock = false;
+    int fail = 0;
     for (int i = 0; i < args.length; i++) {
       String arg = args[i];
       switch (arg) {
@@ -49,6 +56,11 @@ final class EvidenceBrowser {
           return 0;
         }
         case "--port" -> port = parsePort(requireValue(args, ++i, arg));
+        case "--mock-reporting" -> mock = true;
+        case "--mock-fail-once" -> {
+          fail = parsePort(requireValue(args, ++i, arg));
+          if (fail < 1 || fail > 4) throw new CliOptions.UsageException("Choose resource 1 to 4.");
+        }
         case "--no-open" -> open = false;
         default -> {
           if (arg.startsWith("-")) {
@@ -67,7 +79,19 @@ final class EvidenceBrowser {
 
     EvidenceBrowser browser;
     try {
-      browser = start(folder, port);
+      if (fail > 0 && !mock) throw new CliOptions.UsageException("Use --mock-fail-once with --mock-reporting.");
+      String jar = System.getenv("TESLACUT_REPORTING_ADAPTER");
+      ReportingAdapter adapter = mock ? new ReportingAdapter.Mock(1400, fail)
+          : jar == null || jar.isBlank() ? null : new ReportingAdapter.External(Path.of(jar));
+      Path state = Path.of(System.getProperty("user.home"), ".teslacut");
+      if (adapter != null && !Files.exists(state)) {
+        Files.createDirectories(state, java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+            java.nio.file.attribute.PosixFilePermissions.fromString("rwx------")));
+      }
+      String scope = folder.toRealPath() + (adapter == null || mock ? "" : "\n" + adapter.info().name());
+      String key = java.util.UUID.nameUUIDFromBytes(scope.getBytes(StandardCharsets.UTF_8)).toString();
+      browser = start(folder, port, adapter, state.resolve((mock ? "mock-" : "live-") + key + ".sqlite"));
+      if (adapter != null) System.out.println(mock ? "Mock Mode · no external requests" : "Private reporting enabled");
     } catch (IOException e) {
       System.err.println(e.getMessage());
       return 1;
@@ -90,13 +114,31 @@ final class EvidenceBrowser {
   }
 
   static EvidenceBrowser start(Path folder, int port) throws IOException {
+    return start(folder, port, null, null);
+  }
+
+  static EvidenceBrowser start(Path folder, int port, ReportingAdapter adapter, Path database) throws IOException {
     Path root = folder.toAbsolutePath().normalize();
     if (!Files.isDirectory(root)) {
       throw new IOException("Evidence folder does not exist: " + root);
     }
     byte[] page = loadPage();
     HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
-    EvidenceBrowser browser = new EvidenceBrowser(root, server, page);
+    UploadManager manager = null;
+    try {
+      if (adapter != null) {
+        Files.createDirectories(database.getParent());
+        if (database.getParent().toRealPath().startsWith(root.toRealPath())) {
+          throw new IOException("Choose an evidence folder separate from the queue database.");
+        }
+        manager = new UploadManager(root, database, adapter);
+      }
+    } catch (IOException failure) {
+      server.stop(0);
+      throw failure;
+    }
+    EvidenceBrowser browser = new EvidenceBrowser(root, server, page, manager);
+    server.setExecutor(browser.executor);
     server.createContext("/", browser::handle);
     server.start();
     return browser;
@@ -108,6 +150,14 @@ final class EvidenceBrowser {
 
   void close() {
     server.stop(0);
+    executor.shutdownNow();
+    if (manager != null) {
+      try {
+        manager.close();
+      } catch (IOException e) {
+        System.err.println("Unable to close the upload manager.");
+      }
+    }
   }
 
   static Path resolveInside(Path root, String requestPath) throws IOException {
@@ -139,6 +189,19 @@ final class EvidenceBrowser {
         return;
       }
       String path = exchange.getRequestURI().getPath();
+      exchange.getResponseHeaders().set("X-Frame-Options", "DENY");
+      exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+      if ("GET".equals(exchange.getRequestMethod()) && (path.equals("/manager.css") || path.equals("/manager.js"))) {
+        try (var input = EvidenceBrowser.class.getResourceAsStream(path)) {
+          sendBytes(exchange, 200, path.endsWith("css") ? "text/css" : "text/javascript", input.readAllBytes(), "no-store");
+        }
+        return;
+      }
+      if (path.startsWith("/api/uploads/") || path.startsWith("/api/reports/")
+          || (path.equals("/api/reports") && exchange.getRequestURI().getQuery() == null)) {
+        uploads.handle(exchange, path);
+        return;
+      }
       if ("GET".equals(exchange.getRequestMethod()) && ("/".equals(path) || "/index.html".equals(path))) {
         sendBytes(exchange, 200, "text/html; charset=utf-8", page, null);
         return;
@@ -168,7 +231,7 @@ final class EvidenceBrowser {
     } catch (ReportStore.Conflict e) {
       sendText(exchange, 409, e.getMessage());
     } catch (JsonParseException | IllegalArgumentException e) {
-      sendText(exchange, 400, "Expected JSON with up to three distinct photo hashes.");
+      sendText(exchange, 400, "Invalid request. Check the selected photos and report fields.");
     } catch (IOException e) {
       System.err.println("Evidence browser: " + e.getMessage());
       sendText(exchange, 500, "Could not access the evidence files. Check disk space and permissions.");
@@ -220,13 +283,15 @@ final class EvidenceBrowser {
           return;
         }
         var selection = ReportStore.JSON.fromJson(new String(bytes, StandardCharsets.UTF_8), ReportStore.Selection.class);
-        sendJson(exchange, store.save(selection));
+        synchronized (root) {
+          sendJson(exchange, manager == null ? store.save(selection) : manager.select(event, selection));
+        }
       }
       default -> sendText(exchange, 405, "Use GET or PUT.");
     }
   }
 
-  private static void sendJson(HttpExchange exchange, Object value) throws IOException {
+  static void sendJson(HttpExchange exchange, Object value) throws IOException {
     byte[] json = ReportStore.JSON.toJson(value).getBytes(StandardCharsets.UTF_8);
     sendBytes(exchange, 200, "application/json; charset=utf-8", json, "no-store");
   }
@@ -329,7 +394,7 @@ final class EvidenceBrowser {
     }
   }
 
-  private static void sendText(HttpExchange exchange, int status, String message) throws IOException {
+  static void sendText(HttpExchange exchange, int status, String message) throws IOException {
     byte[] body = (message == null ? "" : message).getBytes(java.nio.charset.StandardCharsets.UTF_8);
     sendBytes(exchange, status, "text/plain; charset=utf-8", body, "no-store");
   }
@@ -398,6 +463,8 @@ final class EvidenceBrowser {
 
           --port N     Local port (default: 4173, 0 picks a free port)
           --no-open    Do not open a browser window
+          --mock-reporting      Enable the local upload simulator
+          --mock-fail-once N    Fail the first attempt at file N (1–4) in mock mode
           -h, --help   Show this help
         """;
   }

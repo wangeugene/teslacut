@@ -89,6 +89,32 @@ The app stores exact JPEG copies and their source metadata under the event's `re
 
 The browser checks saved copies against their SHA-256 hashes. If any are missing or damaged, restore them from the matching export or remove them and choose replacements. An unreadable draft stays on disk for recovery.
 
+## Test the Upload Manager
+
+Run this from the project directory for a local simulation. No private adapter or credentials are needed.
+
+```bash
+./teslacut browse ./teslacam-evidence --mock-reporting --mock-fail-once 3
+```
+
+1. Check for the **Mock Mode** badge. In **Evidence Browser**, manually select three photos for each event. Selecting a third photo also preserves the matching MP4 when available.
+2. Open **Upload Manager**. The manager checks the three saved JPEGs and the MP4 against their recorded hashes. Opening it also prepares older three-photo drafts if the corresponding export is still present. If the files come from different exports, use **Edit Selection** or return to the browser to choose photos from one export.
+3. Expand a row and choose **Review details**. The middle photo supplies the initial time and OCR input. Changing the reference clears the plate fields. Enter details manually or confirm each optional lookup, choose a violation and save. In mock mode, lookups return synthetic results.
+4. Select events and click **Upload selected**. After confirmation the queue processes each event in order, three JPEGs followed by its MP4. **Pause queue** takes effect between files. With the example flag the first new JPEG 3 fails once. The queue continues to the next event. Use **Retry** to finish only the outstanding files. Omit the flag for normal mock uploads or choose 1–4 to change the failure point.
+5. After all four uploads, complete any missing fields and choose **Submit** on that event. Review the saved evidence and choose **Simulate submission**. Batch upload never submits a report.
+
+Mock mode uses the actual local drafts and saved media. Use a separate copy of the export directory for a throwaway test. Mock and live queue states are isolated in SQLite under `~/.teslacut/`, keyed by the absolute evidence root and destination. Reopen the same folder to recover progress. A restored queue waits for **Resume**. Keep the same evidence root and account throughout a live job. An interrupted live upload requires checking the destination before retrying. An uncertain final submission stays locked to avoid duplicates.
+
+New exports include the event's street and estimated coordinates when available. For older exports TeslaCut checks for the original matching event under the default TeslaCam folder, using the recorded event time and path. Otherwise fill in location details manually. Review the address and coordinates before submitting.
+
+### Optional external adapter
+
+Without the simulator or an adapter the evidence browser works independently. To enable external reporting, set `TESLACUT_REPORTING_ADAPTER` to an absolute path to a trusted Java adapter JAR outside the evidence folder, then launch the browser without mock flags. Check **Live reporting** and the destination before approving any request. The mock flag always takes precedence.
+
+TeslaCut runs the configured JAR once per operation with a JSON object on stdin and expects one JSON object on stdout. The local `info` operation supplies the destination name, lookup provider names and available choices. `ocr` receives the reference image path and hash. `geocode` receives coordinates. `upload` receives one verified file and returns a private receipt. Only `submit` receives the four receipts and reviewed fields. Credentials stay with the adapter. Use only authorized integrations.
+
+The manager uses `GET /api/reports` for status and `GET /api/uploads/events` for server-sent updates. Browser actions require a local session, matching origin, and current report revision. Approvals are separate for lookups, uploads, and individual submissions.
+
 ### Local report API
 
 The browser serves these endpoints on the loopback address while it is running.
@@ -122,6 +148,7 @@ teslacam-evidence/
       report/                 (after the first selection)
         draft.json
         <sha256>.jpg
+        <sha256>.mp4          (verified video for the selection)
 ```
 
 A new export first removes previously generated clips and JPEGs from the output folder. An event folder that contains only those files and its `manifest.json` is removed. Files that are not generated exports are left in place.

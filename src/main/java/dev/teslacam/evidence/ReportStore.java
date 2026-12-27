@@ -29,7 +29,8 @@ final class ReportStore {
   record Summary(String status, int count) {}
   record Report(Summary summary, Draft draft, List<String> invalid) {}
   record Draft(int schemaVersion, String draftId, String updatedAt, String eventTimestamp,
-               String city, List<Photo> photos) {}
+               String city, List<Photo> photos, Video video) {}
+  record Video(String sha256, List<String> photoHashes, String street, String latitude, String longitude) {}
   record Photo(String file, String sha256, String recordingTime, String sourceFile, Double sourceOffsetSeconds) {
     boolean valid() {
       return file != null && file.matches("frame-[0-9]+\\.jpg") && isHash(sha256)
@@ -37,7 +38,8 @@ final class ReportStore {
           && sourceOffsetSeconds != null && Double.isFinite(sourceOffsetSeconds) && sourceOffsetSeconds >= 0;
     }
   }
-  private record Manifest(String eventTimestamp, String city, List<Photo> screenshots) {}
+  private record Manifest(String eventTimestamp, String city, List<Photo> screenshots, String clip,
+                          String clipSha256, String street, String est_lat, String est_lon, String sourceEvent) {}
 
   // A conflict leaves the existing selection intact, even if the export has changed.
   static final class Conflict extends IOException {
@@ -90,10 +92,14 @@ final class ReportStore {
     if (!Files.isDirectory(directory, NOFOLLOW_LINKS)) throw new Conflict("Unsafe report directory.");
     if (Files.notExists(draftFile, NOFOLLOW_LINKS)) return null;
     Draft draft = readJson(draftFile, Draft.class);
-    if (draft.schemaVersion() != 1 || draft.draftId() == null || draft.draftId().isBlank()
+    if ((draft.schemaVersion() != 1 && draft.schemaVersion() != 2)
+        || draft.draftId() == null || draft.draftId().isBlank()
         || draft.updatedAt() == null || !isTimestamp(draft.eventTimestamp()) || draft.photos() == null
         || draft.photos().isEmpty() || draft.photos().size() > 3) {
       throw new Conflict("Invalid or unsupported report draft.");
+    }
+    if (draft.video() != null && (!isHash(draft.video().sha256()) || draft.video().photoHashes() == null)) {
+      throw new Conflict("Invalid saved video metadata.");
     }
     var seen = new HashSet<String>();
     for (Photo photo : draft.photos()) {
@@ -116,6 +122,7 @@ final class ReportStore {
     }
     if (selection.photos().isEmpty()) {
       if (previous != null) Files.delete(draftFile);
+      if (previous != null && previous.video() != null) discard(videoPath(previous.video()));
     } else {
       savePhotos(selection.photos(), previous);
     }
@@ -167,7 +174,78 @@ final class ReportStore {
 
     photos.sort(Comparator.comparing(p -> LocalDateTime.parse(p.recordingTime())));
     String id = previous == null ? UUID.randomUUID().toString() : previous.draftId();
-    commit(new Draft(1, id, Instant.now().toString(), timestamp, city, photos), sources);
+    Video old = previous == null ? null : previous.video();
+    Video video = photos.size() == 3 ? matchingVideo(timestamp, photos, old) : old;
+    commit(new Draft(2, id, Instant.now().toString(), timestamp, city, photos, video), sources);
+    if (old != null && video != null && !old.sha256().equals(video.sha256())) discard(videoPath(old));
+  }
+
+  private Path videoPath(Video video) {
+    return directory.resolve(video.sha256() + ".mp4");
+  }
+
+  private Video matchingVideo(String timestamp, List<Photo> photos, Video old) throws IOException {
+    List<String> hashes = photos.stream().map(Photo::sha256).toList();
+    if (old != null && old.photoHashes().containsAll(hashes) && verified(videoPath(old), old.sha256())) {
+      return old;
+    }
+    if (!Files.isRegularFile(event.resolve("manifest.json"), NOFOLLOW_LINKS)) return old;
+    Manifest m = readJson(event.resolve("manifest.json"), Manifest.class);
+    if (!timestamp.equals(m.eventTimestamp()) || !isHash(m.clipSha256())
+        || m.clip() == null || !m.clip().matches("event-front(-[0-9]+s)?\\.mp4")
+        || m.screenshots() == null || !m.screenshots().containsAll(photos)) return old;
+    Path source = event.resolve(m.clip());
+    if (!Files.isRegularFile(source, NOFOLLOW_LINKS)) return old;
+    Video video = videoMetadata(m, hashes);
+    if (!verified(videoPath(video), video.sha256())) {
+      if (!verified(source, video.sha256())) return old;
+      if (Files.notExists(directory, NOFOLLOW_LINKS)) Files.createDirectory(directory);
+      preserve(source, videoPath(video), video.sha256());
+    }
+    return video;
+  }
+
+  private Video videoMetadata(Manifest manifest, List<String> hashes) {
+    Video exported = new Video(manifest.clipSha256(), hashes, manifest.street(), manifest.est_lat(), manifest.est_lon());
+    if (manifest.est_lat() != null || manifest.sourceEvent() == null) return exported;
+    // Older exports lack coordinates. Never follow an arbitrary path supplied by a manifest.
+    String bucket = event.getParent().getFileName().toString();
+    if (!bucket.equals("SavedClips") && !bucket.equals("SentryClips")) return exported;
+    Path root = CliOptions.defaultTeslaCamFolder();
+    Path source = root.resolve(bucket).resolve(event.getFileName());
+    if (!source.toString().equals(manifest.sourceEvent())) return exported;
+    try {
+      Path metadata = source.resolve("event.json");
+      if (!metadata.toRealPath().equals(root.toRealPath().resolve(root.relativize(metadata)))) return exported;
+      EventMetadata original = EventMetadata.read(metadata);
+      if (original.timestamp().equals(LocalDateTime.parse(manifest.eventTimestamp()))) {
+        return new Video(manifest.clipSha256(), hashes, original.street(), original.latitude(), original.longitude());
+      }
+    } catch (IOException ignored) {
+      // The original drive is optional.
+    }
+    return exported;
+  }
+
+  // Only an explicit prepare operation upgrades legacy drafts. Reads never change the evidence.
+  Draft packageDraft(boolean prepare) throws IOException {
+    Report report = read();
+    if (!"ready".equals(report.summary().status())) throw new Conflict("Three verified photos required.");
+    Draft draft = report.draft();
+    Video video = draft.video();
+    if (prepare) {
+      video = matchingVideo(draft.eventTimestamp(), draft.photos(), video);
+      if (video != null && !video.equals(draft.video())) {
+        draft = new Draft(2, draft.draftId(), Instant.now().toString(), draft.eventTimestamp(),
+            draft.city(), draft.photos(), video);
+        writeDraft(draft);
+      }
+    }
+    if (video == null || !video.photoHashes().containsAll(draft.photos().stream().map(Photo::sha256).toList())
+        || !verified(videoPath(video), video.sha256())) {
+      throw new Conflict("Choose three photos from one export with a matching video.");
+    }
+    return draft;
   }
 
   private void commit(Draft next, List<Photo> sources) throws IOException {
@@ -177,7 +255,7 @@ final class ReportStore {
       for (Photo source : sources) {
         Path copy = copyPath(source.sha256());
         boolean missing = Files.notExists(copy, NOFOLLOW_LINKS);
-        preserve(source);
+        preserve(event.resolve(source.file()), copy, source.sha256());
         if (missing) created.add(copy);
       }
       writeDraft(next);
@@ -187,14 +265,13 @@ final class ReportStore {
     }
   }
 
-  private void preserve(Photo photo) throws IOException {
-    Path source = event.resolve(photo.file());
-    if (!Files.isRegularFile(source, NOFOLLOW_LINKS)) throw new Conflict("Source photo is missing.");
-    Path temporary = Files.createTempFile(directory, "photo-", ".tmp");
+  private void preserve(Path source, Path destination, String hash) throws IOException {
+    if (!Files.isRegularFile(source, NOFOLLOW_LINKS)) throw new Conflict("Source media is missing.");
+    Path temporary = Files.createTempFile(directory, "media-", ".tmp");
     try {
       Files.copy(source, temporary, REPLACE_EXISTING, NOFOLLOW_LINKS);
-      if (!verified(temporary, photo.sha256())) throw new Conflict("Photo differs from manifest.json. Re-export and retry.");
-      Files.move(temporary, copyPath(photo.sha256()), ATOMIC_MOVE, REPLACE_EXISTING);
+      if (!verified(temporary, hash)) throw new Conflict("Media differs from manifest.json. Re-export and retry.");
+      Files.move(temporary, destination, ATOMIC_MOVE, REPLACE_EXISTING);
     } finally {
       discard(temporary);
     }

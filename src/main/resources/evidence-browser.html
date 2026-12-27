@@ -133,13 +133,49 @@
       flex: none;
     }
   </style>
+  <link rel="stylesheet" href="/manager.css">
+  <script src="/manager.js" defer></script>
 </head>
 <body>
   <div id="shell">
     <header>
-      <strong>Evidence</strong>
-      <div id="path"></div>
+      <strong class="brand">
+        <svg viewBox="0 0 24 24" width="27" height="27" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <circle cx="12" cy="12" r="10.8"/>
+          <path d="M13 1.4 8 10M21.8 7.4H11.3M21 18l-5.4-9.4M11 22.6l5.3-9.3M2.2 16.6h10.5M3 6l5.4 9.4"/>
+        </svg>TeslaCut
+      </strong>
+      <nav><button id="browse-tab" aria-pressed="true">Evidence Browser</button>
+        <button id="manage-tab" aria-pressed="false">Upload Manager</button></nav>
+      <span id="mode"></span>
     </header>
+    <div id="path"></div>
+    <main id="manager" hidden>
+      <div class="actions">
+        <h1>Upload Manager</h1>
+        <button id="enqueue" class="primary" disabled>↑ Upload selected</button>
+        <button id="pause" disabled>Ⅱ Pause queue</button>
+        <button id="retry-all" disabled>↻ Retry failed</button>
+      </div>
+      <div id="queue-status" aria-live="polite">
+        <strong id="running">Queue idle</strong>
+        <span id="counts"></span><progress id="bar" value="0" max="1"></progress><span id="percent"></span>
+      </div>
+      <div id="queue-error" role="alert" hidden></div>
+      <div class="table-viewport">
+        <table>
+          <thead><tr>
+            <th><input type="checkbox" id="select-all" disabled aria-label="Select all pending reports"></th>
+            <th>Event</th><th>JPEG 1</th><th>JPEG 2</th><th>JPEG 3</th><th>MP4</th><th>Action</th>
+          </tr></thead>
+          <tbody id="jobs"></tbody>
+        </table>
+        <div id="empty-manager" hidden></div>
+      </div>
+      <div id="excluded" hidden></div>
+      <p class="hint">ⓘ Files upload one at a time. Submit each report manually.</p>
+      <dialog id="review" aria-labelledby="review-title"></dialog>
+    </main>
     <div id="columns">
       <div id="buckets" class="column" role="listbox" aria-label="Parent folders"></div>
       <div id="event-column" class="column">
@@ -467,6 +503,13 @@
         else if (!available.size) message.textContent = "No exported photos with manifest data available.";
         else if (hashes.length) message.textContent = "Draft saved locally.";
         else message.textContent = "Check up to three photos. Each selection saves locally. Click an image to seek.";
+        if (hashes.length === 3 && !invalid.length && !event.saving) {
+          const open = document.createElement("button");
+          open.textContent = "Open Upload Manager";
+          open.className = "link";
+          open.onclick = () => openManager(event.id);
+          tools.append(open);
+        }
         for (const input of previewEl.querySelectorAll(".photo input")) {
           const hash = input.dataset.hash;
           const index = hashes.indexOf(hash);
@@ -551,7 +594,7 @@
     }
 
     document.addEventListener("keydown", (event) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || event.target.matches("video")) return;
+      if (document.getElementById("columns").hidden || event.metaKey || event.ctrlKey || event.altKey || event.target.matches("video")) return;
       const column = activeColumn === "events" ? eventsEl : bucketsEl;
       const rows = [...column.querySelectorAll(".row")];
       const index = rows.findIndex((row) => row.getAttribute("aria-selected") === "true");
